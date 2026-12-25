@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f3f5f4">
+  <meta name="description" content="HearNear turns a phone and wired or Bluetooth earphones into a private on-device listening aid for nearby conversations.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="HearNear">
+  <title>HearNear</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand" aria-label="HearNear">
+        <svg class="brand-mark" viewBox="0 0 44 44" aria-hidden="true">
+          <rect width="44" height="44" rx="13" fill="#0c6b70"/>
+          <circle cx="19" cy="22" r="4" fill="#fff8ec"/>
+          <path d="M25.5 15.5a9.5 9.5 0 0 1 0 13M30 11.5a15 15 0 0 1 0 21" fill="none" stroke="#fff8ec" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+        <span>HearNear</span>
+      </div>
+      <div class="top-actions">
+        <button id="installBtn" class="pill pill-btn" type="button" hidden>Install</button>
+        <span class="pill privacy">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 3 3.6v3.7c0 3.1 2.1 5.8 5 6.7 2.9-.9 5-3.6 5-6.7V3.6L8 1.5Zm0 1.7 3.4 1.4v2.7c0 2.3-1.4 4.3-3.4 5.1-2-.8-3.4-2.8-3.4-5.1V4.6L8 3.2Z" fill="currentColor"/></svg>
+          On-device
+        </span>
+      </div>
+    </header>
+
+    <main>
+      <section class="check-card" aria-labelledby="checkTitle">
+        <div class="check-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h2.2a1 1 0 0 1 1 1v3.2a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V15a1 1 0 0 1 1-1Zm16 0h-2.2a1 1 0 0 0-1 1v3.2a1 1 0 0 0 1 1H19a2 2 0 0 0 2-2V15a1 1 0 0 0-1-1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div>
+          <p class="eyebrow">Output</p>
+          <h2 id="checkTitle">Connect earphones</h2>
+          <p id="checkDetail">Wired or Bluetooth &middot; Phone speaker blocked.</p>
+        </div>
+      </section>
+
+      <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+
+      <button id="toggleBtn" class="toggle-btn" type="button" aria-pressed="false">
+        <span class="toggle-icon" aria-hidden="true">
+          <svg id="toggleIcon" viewBox="0 0 24 24"><path d="M8 5.2v13.6a.7.7 0 0 0 1.07.6l10.3-6.8a.7.7 0 0 0 0-1.2L9.07 4.6A.7.7 0 0 0 8 5.2Z" fill="currentColor"/></svg>
+        </span>
+        <span id="toggleLabel">Start listening</span>
+      </button>
+
+      <section id="liveCard" class="card live-card" hidden aria-label="Live microphone">
+        <div class="live-head">
+          <span class="eyebrow">Live input</span>
+          <span id="guardPill" class="guard-pill" hidden>Guard turned it down</span>
+        </div>
+        <div class="level-meter" id="levelMeter" role="img" aria-label="Microphone level">
+          <div class="level-fill" id="levelFill"></div>
+          <span class="level-tick" style="left:33%"></span>
+          <span class="level-tick" style="left:66%"></span>
+        </div>
+        <div class="level-labels"><span>Low</span><span>Good</span><span>Loud</span></div>
+        <p class="live-route" id="liveRoute"></p>
+      </section>
+
+      <section class="card controls" aria-label="Sound controls">
+        <div class="block">
+          <p class="eyebrow">Loudness</p>
+          <div class="loudness-row">
+            <button id="softerBtn" class="step-btn" type="button" aria-label="Softer, one decibel less">
+              <span aria-hidden="true">−</span><small>Softer</small>
+            </button>
+            <output id="gainValue" class="gain-value" aria-live="polite">+6 dB</output>
+            <button id="louderBtn" class="step-btn" type="button" aria-label="Louder, one decibel more">
+              <span aria-hidden="true">+</span><small>Louder</small>
+            </button>
+          </div>
+        </div>
+
+        <hr>
+
+        <div class="block">
+          <p class="eyebrow">Sound style</p>
+          <div class="profile-row" role="group" aria-label="Sound style">
+            <button class="profile-btn" type="button" data-profile="GENTLE" aria-pressed="false">Gentle</button>
+            <button class="profile-btn" type="button" data-profile="CLEAR" aria-pressed="true">Clear speech</button>
+            <button class="profile-btn" type="button" data-profile="STRONG" aria-pressed="false">Strong</button>
+          </div>
+        </div>
+
+        <hr>
+
+        <label class="switch-row" for="guardToggle">
+          <span class="switch-copy">
+            <span class="switch-title">Howl &amp; loud-sound guard</span>
+            <span class="hint">Lowers volume for squeals or very loud sound.</span>
+          </span>
+          <input type="checkbox" id="guardToggle" checked>
+          <span class="switch-ui" aria-hidden="true"></span>
+        </label>
+
+        <hr>
+
+        <details class="advanced" id="advanced">
+          <summary>Devices &amp; audio details</summary>
+          <div class="advanced-body">
+            <label for="micSelect">Microphone</label>
+            <select id="micSelect">
+              <option value="">Default microphone</option>
+            </select>
+            <p class="hint">Phone microphone preferred.</p>
+
+            <label for="outputSelect">Output</label>
+            <select id="outputSelect" disabled>
+              <option value="">Phone audio route</option>
+            </select>
+            <p class="hint" id="outputHint">Wired and Bluetooth earphones are supported. Speakers are blocked.</p>
+
+            <p class="tech" id="techInfo">Audio engine: idle</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="safety" aria-labelledby="safetyTitle">
+        <div class="safety-icon" aria-hidden="true">!</div>
+        <div>
+          <h2 id="safetyTitle">Keep hearing safe</h2>
+          <p>Start at the lowest clear level. Stop if sound is uncomfortably loud, if earphones squeal, or if there is pain or pressure.</p>
+          <p>HearNear is not a hearing aid or medical device. Sudden or one-sided hearing loss, ear pain, discharge, dizziness, or ringing needs a doctor.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <noscript>
+    <div class="noscript">HearNear needs JavaScript to process microphone audio. Please enable it, or use the native Android app.</div>
+  </noscript>
+  <script src="app.js" defer></script>
+</body>
+</html>

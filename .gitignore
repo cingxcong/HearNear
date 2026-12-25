@@ -1,0 +1,6 @@
+# Local Android build outputs and signing keys stay out of git
+android/build/
+*.jks
+*.keystore
+*.idsig
+.DS_Store
