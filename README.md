@@ -6,7 +6,7 @@ HearNear is made for an older parent with **mild** hearing difficulty: one large
 
 > **Important:** HearNear is a personal listening aid, **not a hearing aid and not a medical device**. It does not replace a hearing test or an audiologist/ENT evaluation. See [Safety and limits](#safety-and-limits).
 
-**Latest release:** [HearNear 1.2.0](https://github.com/cingxcong/HearNear/releases/latest) · **Repository:** [cingxcong/HearNear](https://github.com/cingxcong/HearNear)
+**Latest release:** [HearNear 1.2.0](https://github.com/cingxcong/HearNear/releases/latest) · **Browser app:** [cingxcong.github.io/HearNear](https://cingxcong.github.io/HearNear/) · **Repository:** [cingxcong/HearNear](https://github.com/cingxcong/HearNear)
 
 ---
 
@@ -29,9 +29,10 @@ HearNear is made for an older parent with **mild** hearing difficulty: one large
 
 | Path | What it is |
 | --- | --- |
-| [`web/`](web/) | Browser edition / installable PWA (Android, iPhone, computer) |
+| [`web/`](web/) | Browser edition / installable PWA (Android, iPhone, computer), hosted at [cingxcong.github.io/HearNear](https://cingxcong.github.io/HearNear/) |
 | [`android/`](android/) | Java source, manifest, resources, and `build.sh` for the APK |
 | [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) | GitHub Actions workflow that tests, builds, signs, and attaches `HearNear.apk` to a release |
+| [`.github/workflows/pages.yml`](.github/workflows/pages.yml) | GitHub Actions workflow that deploys `web/` to GitHub Pages |
 | [`docs/RESEARCH.md`](docs/RESEARCH.md) | Research notes and citations behind the design |
 | [`test/worklet_self_test.mjs`](test/worklet_self_test.mjs) | Node tests for the browser DSP |
 | [`test/web_app_smoke_test.mjs`](test/web_app_smoke_test.mjs) | Node smoke test for the web UI, theme, and routing logic |
@@ -89,7 +90,8 @@ The installable APK is attached to [GitHub Releases](https://github.com/cingxcon
 The browser version is a fallback for iPhone/iPad or a quick try-out. It has the same clean layout, controls, and automatic light/dark theme.
 
 - **Microphone access requires a secure page:** `https://` or `http://localhost`. It will not work from a `file://` path or a plain `http://` address.
-- **Option A (free hosting):** upload the contents of `web/` to any static HTTPS host — GitHub Pages, Cloudflare Pages, Netlify Drop, or your own server. Open the link in Safari/Chrome or "Add to Home Screen".
+- **Open the hosted page:** [https://cingxcong.github.io/HearNear/](https://cingxcong.github.io/HearNear/) in Safari/Chrome on the phone and allow microphone access. In Safari use Share → **Add to Home Screen**, or in Chrome use the **Install** button or menu → **Add to Home screen**, for an app-like icon. It is served over HTTPS from this repository's `web/` folder by GitHub Pages.
+- **Option A (self-hosting):** upload the contents of `web/` to any static HTTPS host — GitHub Pages, Cloudflare Pages, Netlify Drop, or your own server. All paths are relative, so it works from a subfolder such as `/HearNear/`.
 - **Option B (local test from a computer):**
 
   ```bash
@@ -211,6 +213,10 @@ Required repository secrets (Settings → Secrets and variables → Actions):
 
 The keystore itself is never committed. For release `v1.2.0`, push the tag after committing the version bump; the workflow publishes the release and its asset.
 
+### Web PWA via GitHub Pages
+
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs the web tests, packages `web/`, and deploys it to GitHub Pages on every push to `main` that changes `web/` or the workflow (or manually via **Actions → Deploy web PWA to GitHub Pages → Run workflow**). The repository's Pages source is set to **GitHub Actions**; the live page is [https://cingxcong.github.io/HearNear/](https://cingxcong.github.io/HearNear/). Service-worker caching uses relative paths, so the PWA works from the `/HearNear/` subpath and an installed home-screen shortcut launches standalone offline after the first visit (microphone capture itself still needs the page open and visible).
+
 ### Native DSP self-test (desktop/server JVM)
 
 ```bash
@@ -267,6 +273,7 @@ HearNear/
 │   └── tools/DspSelfTest.java
 ├── .github/
 │   ├── workflows/android-release.yml
+│   ├── workflows/pages.yml
 │   └── release-notes/v1.2.0.md
 ├── tools/make_icons.py
 └── test/

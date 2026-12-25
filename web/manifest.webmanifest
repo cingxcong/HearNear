@@ -1,13 +1,13 @@
 {
   "name": "HearNear — clearer nearby voices",
   "short_name": "HearNear",
-  "description": "A gentle, private listening aid for nearby conversations using your phone and wired earphones.",
+  "description": "A gentle, private listening aid for nearby conversations using your phone and wired or Bluetooth earphones.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f4f0e7",
-  "theme_color": "#f4f0e7",
+  "background_color": "#f3f5f4",
+  "theme_color": "#f3f5f4",
   "categories": ["utilities"],
   "icons": [
     {
