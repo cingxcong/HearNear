@@ -48,6 +48,7 @@ public final class ListeningService extends Service {
     private static final String EXTRA_PROFILE = "profile";
     private static final String EXTRA_GAIN = "gainDb";
     private static final String EXTRA_GUARD = "guard";
+    private static final String EXTRA_NOISE_REDUCTION = "noiseReduction";
     private static final String EXTRA_OUTPUT_KEY = "outputKey";
 
     private static final String CHANNEL_ID = "hearnear_listening";
@@ -125,12 +126,14 @@ public final class ListeningService extends Service {
     };
 
     public static void sendStart(Context context, String profileName, float gainDb,
-                                 boolean guardEnabled, String preferredOutputKey) {
+                                 boolean guardEnabled, int noiseReductionMode,
+                                 String preferredOutputKey) {
         Intent intent = new Intent(context, ListeningService.class)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PROFILE, profileName)
                 .putExtra(EXTRA_GAIN, gainDb)
                 .putExtra(EXTRA_GUARD, guardEnabled)
+                .putExtra(EXTRA_NOISE_REDUCTION, NoiseReducer.clampMode(noiseReductionMode))
                 .putExtra(EXTRA_OUTPUT_KEY, preferredOutputKey == null ? "" : preferredOutputKey);
         context.startForegroundService(intent);
     }
@@ -170,8 +173,10 @@ public final class ListeningService extends Service {
             String profile = intent.getStringExtra(EXTRA_PROFILE);
             float gainDb = intent.getFloatExtra(EXTRA_GAIN, 6f);
             boolean guard = intent.getBooleanExtra(EXTRA_GUARD, true);
+            int noiseReductionMode = NoiseReducer.clampMode(
+                    intent.getIntExtra(EXTRA_NOISE_REDUCTION, NoiseReducer.MODE_LIGHT));
             String outputKey = intent.getStringExtra(EXTRA_OUTPUT_KEY);
-            beginListening(profile, gainDb, guard, outputKey);
+            beginListening(profile, gainDb, guard, noiseReductionMode, outputKey);
         } else if (ACTION_STOP.equals(action)) {
             stopInternal(null, false, true);
         } else {
@@ -200,9 +205,11 @@ public final class ListeningService extends Service {
     /* Listening lifecycle                                              */
     /* ---------------------------------------------------------------- */
 
-    private void beginListening(String profileName, float gainDb, boolean guardEnabled, String preferredOutputKey) {
+    private void beginListening(String profileName, float gainDb, boolean guardEnabled,
+                                int noiseReductionMode, String preferredOutputKey) {
         if (running) {
-            DspProcessor.Params params = HearingProfile.fromStored(profileName).toParams(gainDb, guardEnabled);
+            DspProcessor.Params params = HearingProfile.fromStored(profileName)
+                    .toParams(gainDb, guardEnabled, noiseReductionMode);
             engine.updateParams(params);
             notifyState();
             return;
@@ -217,7 +224,8 @@ public final class ListeningService extends Service {
             return;
         }
         applySafeStartVolume();
-        DspProcessor.Params params = HearingProfile.fromStored(profileName).toParams(gainDb, guardEnabled);
+        DspProcessor.Params params = HearingProfile.fromStored(profileName)
+                .toParams(gainDb, guardEnabled, noiseReductionMode);
         boolean ok = engine.start(params, preferredOutputKey);
         if (!ok) {
             restoreSafeStartVolume();

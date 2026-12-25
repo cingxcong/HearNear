@@ -5,11 +5,14 @@ package org.antigem.hearnear;
  * on a desktop JVM and has no Android dependencies.
  *
  * Chain: DC/rumble high-pass -> gentle low shelf + high shelf + presence EQ ->
- * smoothed master gain -> 2-band Linkwitz-Riley crossover -> per-band WDRC ->
- * howl/loud-sound guard -> 2 ms look-ahead limiter -> hard digital ceiling.
+ * conservative STFT noise reduction -> smoothed master gain -> 2-band
+ * Linkwitz-Riley crossover -> per-band WDRC -> howl/loud-sound guard -> 2 ms
+ * look-ahead limiter -> hard digital ceiling.
  *
- * The limiter protects the earphones and the ear from digital clipping. It does
- * NOT calibrate sound pressure level at the eardrum: system volume, earphone
+ * The noise reducer adds one short STFT frame of latency (~5.3 ms at 48 kHz)
+ * and is bypassable by setting Params.noiseReduction to MODE_OFF. The limiter
+ * protects the earphones and the ear from digital clipping. It does NOT
+ * calibrate sound pressure level at the eardrum: system volume, earphone
  * sensitivity and coupling all still matter.
  */
 public final class DspProcessor {
@@ -29,6 +32,7 @@ public final class DspProcessor {
         public float highThrDb = -26f;
         public float highRatio = 2.8f;
         public boolean howlGuard = true;
+        public int noiseReduction = NoiseReducer.MODE_OFF;
 
         public Params copy() {
             Params p = new Params();
@@ -41,6 +45,7 @@ public final class DspProcessor {
             p.highThrDb = highThrDb;
             p.highRatio = highRatio;
             p.howlGuard = howlGuard;
+            p.noiseReduction = noiseReduction;
             return p;
         }
     }
@@ -57,7 +62,11 @@ public final class DspProcessor {
     private final Biquad highPass2 = new Biquad();
     private final Compressor lowComp = new Compressor();
     private final Compressor highComp = new Compressor();
+    private final NoiseReducer noiseReducer;
     private final Limiter limiter;
+
+    private double[] eqScratch = new double[0];
+    private double[] nrScratch = new double[0];
 
     private final double gainSmoothCoeff;
     private final double guardAttackCoeff;
@@ -86,6 +95,7 @@ public final class DspProcessor {
             throw new IllegalArgumentException("Unsupported sample rate: " + sampleRate);
         }
         this.sampleRate = sampleRate;
+        this.noiseReducer = new NoiseReducer(sampleRate);
         this.gainSmoothCoeff = onePole(0.012);      // ~12 ms master gain smoothing
         this.guardAttackCoeff = onePole(0.0015);    // 1.5 ms duck
         this.guardReleaseCoeff = onePole(0.8);      // slow ~0.8 s recovery
@@ -176,14 +186,26 @@ public final class DspProcessor {
         lastInputLevelDb = 20.0 * Math.log10(rawRms + 1e-9);
         updateGuard(frames, lastInputLevelDb);
 
-        double targetMainGain = Math.pow(10.0, params.gainDb / 20.0);
+        if (eqScratch.length < frames) {
+            eqScratch = new double[frames];
+            nrScratch = new double[frames];
+        }
+
+        // Pre-EQ pass (same order as the browser Biquad chain).
         for (int i = 0; i < frames; i++) {
             double x = input[i] * (1.0 / 32768.0);
-
             x = inputHighPass.process(x);
             x = lowShelf.process(x);
             x = highShelf.process(x);
             x = presence.process(x);
+            eqScratch[i] = x;
+        }
+
+        noiseReducer.process(eqScratch, nrScratch, frames, params.noiseReduction);
+
+        double targetMainGain = Math.pow(10.0, params.gainDb / 20.0);
+        for (int i = 0; i < frames; i++) {
+            double x = nrScratch[i];
 
             mainGain += (targetMainGain - mainGain) * gainSmoothCoeff;
             x *= mainGain;

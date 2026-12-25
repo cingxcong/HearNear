@@ -87,6 +87,11 @@ const profileBtns = ['GENTLE', 'CLEAR', 'STRONG'].map((name) => {
   b.dataset.profile = name;
   return b;
 });
+const nrBtns = ['0', '1', '2'].map((nr) => {
+  const b = new Element('button');
+  b.dataset.nr = nr;
+  return b;
+});
 
 const docListeners = {};
 const document = {
@@ -101,6 +106,7 @@ const document = {
   },
   querySelectorAll(sel) {
     if (sel === '.profile-btn') return profileBtns;
+    if (sel === '.nr-btn') return nrBtns;
     throw new Error('Unexpected querySelectorAll: ' + sel);
   },
   createElement(tag) { return new Element(tag); },
@@ -251,6 +257,8 @@ check('boot: default profile is Clear speech', profileBtns[1].getAttribute('aria
 check('boot: start button is ready', textOf('toggleLabel') === 'Start listening' && !$('toggleBtn').disabled);
 check('boot: live card starts hidden', $('liveCard').hidden === true);
 check('boot: output status starts concise', textOf('checkTitle') === 'Connect earphones' && /Wired or Bluetooth/.test(textOf('checkDetail')));
+check('boot: noise reduction defaults to Light', nrBtns[1].getAttribute('aria-pressed') === 'true' && nrBtns[0].getAttribute('aria-pressed') === 'false');
+check('boot: noise-reduction control explains its purpose', /Noise reduction/.test(html) && /steady background noise/i.test(html) && /Speech may still be hard/i.test(html));
 
 // --- Start: browser hands over headset mic, app must switch to built-in mic ---
 $('toggleBtn').dispatch('click');
@@ -263,6 +271,7 @@ check('start: app re-opened the phone built-in mic instead of headset mic',
   JSON.stringify(gumCalls.map((c) => c.audio.deviceId || 'default')));
 check('start: earphone check shows connected', textOf('checkTitle') === 'Earphones connected', textOf('checkTitle'));
 check('start: worklet got Low-latency interactive context', createdContexts.length === 1 && createdContexts[0].opts.latencyHint === 'interactive');
+check('start: worklet receives noise-reduction mode', lastProcessor.options.parameterData.noiseReduction === 1 && lastProcessor.parameters.has('noiseReduction'));
 check('start: guard pill hidden at first', $('guardPill').hidden === true);
 
 // Guard message from worklet
@@ -293,6 +302,16 @@ check('guard switch off pushes parameter 0', lastProcessor.parameters.get('guard
 $('guardToggle').checked = true;
 $('guardToggle').dispatch('change');
 check('guard switch on pushes parameter 1', lastProcessor.parameters.get('guard').value === 1);
+
+// Noise reduction selector updates the worklet and persists.
+nrBtns[2].dispatch('click');
+check('noise reduction: Strong updates worklet parameter and pressed state',
+  lastProcessor.parameters.get('noiseReduction').value === 2 && nrBtns[2].getAttribute('aria-pressed') === 'true');
+check('noise reduction: saved with settings', JSON.parse(stored['hearnear-web-v1']).noiseReduction === 2);
+nrBtns[0].dispatch('click');
+check('noise reduction: Off updates worklet parameter 0', lastProcessor.parameters.get('noiseReduction').value === 0 && nrBtns[0].getAttribute('aria-pressed') === 'true');
+nrBtns[1].dispatch('click');
+check('noise reduction: Light restores parameter 1', lastProcessor.parameters.get('noiseReduction').value === 1);
 
 // Stop
 $('toggleBtn').dispatch('click');
@@ -401,7 +420,7 @@ check('theme: key components use palette variables instead of fixed light colors
   && /\.message \{[^}]*background: var\(--error-bg\)/.test(css)
   && /\.safety \{[^}]*background: var\(--amber-bg\)/.test(css)
   && /\.profile-btn\[aria-pressed="true"\] \{[^}]*var\(--teal-fill\)/.test(css));
-check('theme: service worker cache version bumped for new assets', /hearnear-web-v2/.test(swSource));
+check('theme: service worker cache version bumped for new assets', /hearnear-web-v3/.test(swSource));
 
 console.log(failures ? `FAILED: ${failures} check(s)` : 'ALL WEB APP SMOKE CHECKS PASSED');
 process.exit(failures ? 1 : 0);

@@ -96,6 +96,7 @@ public final class MainActivity extends Activity {
     private HearingProfile profile = HearingProfile.CLEAR;
     private float gainDb = 6f;
     private boolean guardEnabled = true;
+    private int noiseReduction = NoiseReducer.MODE_LIGHT;
     private boolean running = false;
     private boolean pendingStart = false;
     private String preferredOutputKey = "";
@@ -115,6 +116,8 @@ public final class MainActivity extends Activity {
     private LinearLayout btnSofter;
     private LinearLayout btnLouder;
     private final Button[] profileButtons = new Button[3];
+    private final Button[] noiseButtons = new Button[NoiseReducer.MODE_COUNT];
+    private static final String[] NOISE_LABELS = {"Off", "Light", "Strong"};
     private Switch swGuard;
 
     private float meterSmoothDb = -90f;
@@ -274,6 +277,7 @@ public final class MainActivity extends Activity {
         profile = HearingProfile.fromStored(prefs.getString("profile", HearingProfile.CLEAR.name()));
         gainDb = HearingProfile.clampGain(prefs.getFloat("gainDb", profile.baseGainDb));
         guardEnabled = prefs.getBoolean("guard", true);
+        noiseReduction = NoiseReducer.clampMode(prefs.getInt("noiseReduction", NoiseReducer.MODE_LIGHT));
         preferredOutputKey = prefs.getString("outputKey", "");
         if (preferredOutputKey == null) {
             preferredOutputKey = "";
@@ -285,12 +289,13 @@ public final class MainActivity extends Activity {
                 .putString("profile", profile.name())
                 .putFloat("gainDb", gainDb)
                 .putBoolean("guard", guardEnabled)
+                .putInt("noiseReduction", noiseReduction)
                 .putString("outputKey", preferredOutputKey)
                 .apply();
     }
 
     private DspProcessor.Params currentParams() {
-        return profile.toParams(gainDb, guardEnabled);
+        return profile.toParams(gainDb, guardEnabled, noiseReduction);
     }
 
     private void pushParamsToService() {
@@ -316,6 +321,17 @@ public final class MainActivity extends Activity {
         saveState();
         updateProfileUi();
         updateGainUi();
+        pushParamsToService();
+    }
+
+    private void chooseNoiseReduction(int mode) {
+        int next = NoiseReducer.clampMode(mode);
+        if (next == noiseReduction) {
+            return;
+        }
+        noiseReduction = next;
+        saveState();
+        updateNoiseUi();
         pushParamsToService();
     }
 
@@ -379,7 +395,7 @@ public final class MainActivity extends Activity {
         hideMessage();
         pendingStart = false;
         try {
-            ListeningService.sendStart(this, profile.name(), gainDb, guardEnabled, preferredOutputKey);
+            ListeningService.sendStart(this, profile.name(), gainDb, guardEnabled, noiseReduction, preferredOutputKey);
         } catch (Exception e) {
             showMessage("Could not start background listening. Keep HearNear open and try again.", true);
         }
@@ -573,6 +589,7 @@ public final class MainActivity extends Activity {
 
     private void updateControlsUi() {
         updateProfileUi();
+        updateNoiseUi();
         updateGainUi();
     }
 
@@ -593,6 +610,12 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < profileButtons.length; i++) {
             HearingProfile p = HearingProfile.values()[i];
             styleProfileButton(profileButtons[i], p == profile);
+        }
+    }
+
+    private void updateNoiseUi() {
+        for (int i = 0; i < noiseButtons.length; i++) {
+            styleProfileButton(noiseButtons[i], i == noiseReduction);
         }
     }
 
@@ -859,6 +882,43 @@ public final class MainActivity extends Activity {
             profileButtons[i] = b;
         }
         card.addView(profileRow, withMargins(llp(MATCH, WRAP), 0, 10, 0, 0));
+
+        card.addView(divider(), withMargins(llp(MATCH, dp(1)), 0, 17, 0, 0));
+
+        // Noise reduction
+        card.addView(eyebrow("NOISE REDUCTION"), withMargins(llp(WRAP, WRAP), 0, 16, 0, 0));
+        LinearLayout noiseRow = new LinearLayout(this);
+        noiseRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < NoiseReducer.MODE_COUNT; i++) {
+            final int mode = i;
+            Button b = new Button(this);
+            b.setText(NOISE_LABELS[i]);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            b.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            b.setAllCaps(false);
+            b.setIncludeFontPadding(false);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setMinHeight(0);
+            b.setMinimumHeight(0);
+            b.setPadding(dp(3), 0, dp(3), 0);
+            b.setStateListAnimator(null);
+            b.setContentDescription("Noise reduction: " + NOISE_LABELS[i]);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    chooseNoiseReduction(mode);
+                }
+            });
+            LinearLayout.LayoutParams lp = llp(0, dp(48), 1f);
+            lp.setMargins(dp(i == 0 ? 0 : 4), 0, dp(i == NoiseReducer.MODE_COUNT - 1 ? 0 : 4), 0);
+            noiseRow.addView(b, lp);
+            noiseButtons[i] = b;
+        }
+        card.addView(noiseRow, withMargins(llp(MATCH, WRAP), 0, 10, 0, 0));
+        TextView noiseHint = makeText("Eases steady background noise. Speech may still be hard in noisy places.", 12.5f, cMuted, false);
+        noiseHint.setLineSpacing(0f, 1.2f);
+        card.addView(noiseHint, withMargins(llp(MATCH, WRAP), 0, 8, 0, 0));
 
         card.addView(divider(), withMargins(llp(MATCH, dp(1)), 0, 17, 0, 0));
 

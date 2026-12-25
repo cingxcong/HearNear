@@ -10,7 +10,7 @@ These notes record what the evidence says about using a phone + earphones as a h
 
 - The user is an older adult, likely with age-related hearing loss, who may not be comfortable with complex apps.
 - Safety and honesty matter more than maximum amplification: this is not a hearing aid and must never discourage a proper audiological evaluation.
-- The best-understood design is **phone built-in microphone → on-device DSP → earphones**. Wired earphones are the lowest-latency baseline; Bluetooth earbuds (A2DP / LE Audio) were added in v1.1 for convenience, with delay disclosed and an explicit preference for wired when latency matters. v1.2 adds Android foreground-service listening (background and screen off) and automatic system light/dark theme.
+- The best-understood design is **phone built-in microphone → on-device DSP → earphones**. Wired earphones are the lowest-latency baseline; Bluetooth earbuds (A2DP / LE Audio) were added in v1.1 for convenience, with delay disclosed and an explicit preference for wired when latency matters. v1.2 adds Android foreground-service listening (background and screen off) and automatic system light/dark theme. v1.3 adds optional, conservative single-channel spectral noise reduction (**Off / Light / Strong**, default **Light**), framed as a comfort feature rather than a proven speech-intelligibility enhancer.
 - No cloud processing, no recording, no tracking.
 
 ## 2. What age-related hearing loss is like
@@ -56,12 +56,12 @@ When a person hears a voice through earphones while also hearing it directly (or
 - Writes a single audio thread using blocking `AudioRecord` → DSP → `AudioTrack` with **device-native sample rate and frames-per-buffer** (`PROPERTY_OUTPUT_SAMPLE_RATE`, `PROPERTY_OUTPUT_FRAMES_PER_BUFFER`), **low-latency performance mode** on `AudioTrack`, and buffer sizes that start just above the minimum and are shrunk toward the audio-engine capacity where supported.
 - Captures with `VOICE_RECOGNITION` (fallback `MIC`), which Android describes as a microphone source tuned for voice recognition; it avoids adding call-style signal processing that would add delay and alter the signal.
 - Uses `setPreferredDevice` for the **built-in microphone** and the chosen output, then verifies `getRoutedDevice()` after start: aborts if the active mic is an earphone/headset/Bluetooth mic, or if output is a speaker/unsafe device.
-- The processing chain itself adds only a 2 ms look-ahead limiter and a 1.1 kHz two-band crossover; EQ and gain are simple biquads. Typical DSP cost is well under 1 ms per frame in Java.
+- The processing chain itself adds one STFT frame of noise-reduction latency (255 samples, about 5.3 ms at 48 kHz; Off also passes through the same unity-gain STFT path so switching modes cannot create a gap) plus a 2 ms look-ahead limiter and a 1.1 kHz two-band crossover; EQ, gain, WDRC and the guard are sample-by-sample and add negligible delay. Typical DSP cost remains well under 1 ms per frame in Java.
 - **Honest limitation:** end-to-end latency = audio HAL + hardware + app buffering (+ Bluetooth codec/transport when wireless), and is not measurable inside the app. Wired earphones on a phone with a good low-latency path can feel natural; Bluetooth commonly adds well over 100 ms and is a convenience trade-off. Budget phones or Bluetooth earbuds with poor implementations may still produce 40–80 ms or more delay; if echo is noticeable, use wired earphones, use the app with eyes closed / one talker only, or consider a proper hearing aid or assistive listening device.
 
 ## 5. Why the browser version is a fallback, not the default
 
-Web Audio adds an audio-thread hop through the browser's media pipeline, and both input and output routing depend on the browser and OS. `AudioContext.baseLatency` / `outputLatency` in Chrome are only estimates, Safari/Firefox vary, and device labels are often hidden until microphone permission is granted. `setSinkId` for choosing an output is not universally available. Several mobile browsers still show echo and latency problems that native apps avoid, and mobile browsers suspend microphone capture and audio for hidden pages, so the PWA cannot reliably listen with the screen off. The PWA is useful because it needs no installation, works on iPhone/iPad, follows the system light/dark theme automatically, and can be hosted anywhere; it is not the primary recommendation for Android.
+Web Audio adds an audio-thread hop through the browser's media pipeline, and both input and output routing depend on the browser and OS. `AudioContext.baseLatency` / `outputLatency` in Chrome are only estimates, Safari/Firefox vary, and device labels are often hidden until microphone permission is granted. `setSinkId` for choosing an output is not universally available. Several mobile browsers still show echo and latency problems that native apps avoid, and mobile browsers suspend microphone capture and audio for hidden pages, so the PWA cannot reliably listen with the screen off. The PWA runs the same conservative spectral noise-reduction design (Off / Light / Strong) inside its AudioWorklet, so comfort behaviour is similar, but any browser audio latency adds on top of the 5.3 ms STFT frame. The PWA is still useful because it needs no installation, works on iPhone/iPad, follows the system light/dark theme automatically, and can be hosted anywhere; it is not the primary recommendation for Android.
 
 ## 6. Signal processing choices
 
@@ -89,19 +89,41 @@ HearNear's native DSP splits the signal at 1.1 kHz into two bands using fourth-o
 
 The browser version uses the same EQ and gain with a single full-band WDRC stage in an AudioWorklet (thresholds −18/−22/−24 dBFS, ratios 2.0/2.6/3.0, 5 ms attack, 120 ms release, 8 dB knee, 15 ms RMS detector). It is simpler than the native version and therefore a slightly different sound; this is stated in the README.
 
-**Why not an aggressive noise-reduction (NR) or "AI speech enhancement" stage?** The evidence is mixed: in Nguyen et al., NR improved SNR for only some apps and produced no improvement for others (e.g., Sound Amplifier and Fennex on Android), and the authors note NR's main effect is often comfort rather than intelligibility. Deep-learning denoisers can sound unnatural, introduce artefacts for hearing-impaired listeners, and are difficult to validate without real listener tests. For v1 the most reliable SNR improvement is physical: **put the phone close to the talker**. Heavy NR is left as a possible future enhancement only if supervised listening tests justify it.
+Noise reduction is a separate, optional stage described next; even with it available, the most reliable SNR improvement remains physical: **put the phone close to the talker in a quieter seat**.
 
-### 6.3 Gain limits
+### 6.3 Noise reduction (v1.3)
+
+HearNear v1.3 adds an optional single-channel spectral noise reducer in both the native DSP and the web worklet, placed after the pre-EQ stage and before master gain. It has three modes: **Off**, **Light** (default; maximum attenuation 8 dB), and **Strong** (maximum 12 dB). It never applies gain above unity and sits upstream of WDRC, the howl/loud-sound guard, and the limiter, so all downstream safety stages remain active.
+
+**Algorithm (deliberately simple and low-latency):**
+
+- **STFT:** 256-point frames at 48 kHz (5.33 ms, 50% hop, sqrt-Hann window, exact overlap-add); other sample rates choose the nearest power-of-two frame around 5.33 ms. Added latency is one frame (255 samples, 5.3 ms at 48 kHz). Off uses the same STFT path at unity gain, so mode changes do not create a gap or click.
+- **Noise tracking:** per-bin minimum statistics with optimal smoothing (Martin, 2001): 50 ms smoothed power, 0.5 s sub-window minima, bias factor 1.6, fast downward update (~0.18 s) and slower upward update (~0.75 s).
+- **Gain:** decision-directed a priori SNR estimation (Ephraim & Malah, 1984; smoothing 0.95, SNR floor −27 dB) feeding a magnitude Wiener gain `sqrt(xi / (1 + xi))`, clamped between the mode floor and 1.0. A 3-bin gain smoother and 500 ms warm-up fade limit isolated spectral peaks ("musical noise"); mode changes ramp the floor over about 80 ms.
+- **Attenuation caps:** Light is capped at 8 dB and Strong at 12 dB. In the repository's deterministic signal-level self-tests on steady broadband noise, output drops about 6.6 dB (Light) and 8.5 dB (Strong); on a speech-like harmonic-burst-in-noise test, SNR improves by about 5.4 dB (Light) and 7.0 dB (Strong) while burst level itself changes by less than 1 dB. Those are synthetic DSP checks, not clinical or listener outcomes.
+- **Cost:** the 256-point real FFT and per-bin gain update are small and allocation-free; the browser worklet runs the same algorithm in JavaScript.
+
+**What the evidence does and does not support:**
+
+- Lakshmi, Rout & O'Donoghue (2021), a systematic review and meta-analysis of digital noise reduction in adult hearing aids, found **no consistent improvement in speech intelligibility**; evidence for subjective outcomes such as sound quality and annoyance was more positive but limited.
+- Brons, Houben & Dreschler (2014) tested three hearing-aid noise-reduction algorithms in 20 listeners with moderate sensorineural loss: **none improved speech intelligibility, while all reduced noise annoyance**. The algorithm preferred for noise annoyance and naturalness had the poorest intelligibility scores, showing a real distortion trade-off.
+- Reinten, de Ronde-Brons, Houben & Dreschler (2023) found large individual differences in preferred noise-reduction strength. Preference reflected a trade-off between **noise tolerance and tolerance of signal distortion**, so no single setting is best for everyone.
+- Dong et al. (2024) reported that a hearing-aid noise-reduction algorithm reduced listening effort and improved subjective sound quality in adults with severe-to-profound loss without compromising speech intelligibility. That is a different population and a different, proprietary algorithm, so it supports plausibility for comfort/effort effects rather than a guarantee for HearNear.
+- Schasse et al. (2015) show why low-delay filter-bank noise reduction is hard: limited frequency resolution and estimation errors produce musical-noise artefacts. HearNear's 256-point STFT has only ~188 Hz bin spacing at 48 kHz; the gain floor, gain smoothing and moderate caps are deliberate hedges against distortion rather than an attempt to maximize noise removal.
+
+**Design consequence:** in v1.3, noise reduction is documented and presented as a **comfort, annoyance and listening-effort feature**, not as a speech-clarity cure. It can make steady fans, road hum or room noise less tiring, but it cannot separate competing talkers or recover speech buried in strong babble/broadband noise, and it can thin or colour some voices (especially in Strong). Default is Light; Off remains one tap away; the strongest SNR improvement is still physical—phone close to the talker, quieter seating, one conversation at a time. No cloud processing, recording, or deep-learning model is involved.
+
+### 6.4 Gain limits
 
 Overall gain is adjustable from **−6 dB to +12 dB** in 1 dB steps. Even Strong's +9 dB plus the high shelf (+6.5 dB) and presence (+2.5 dB) and compression makeup remains modest: for loud sounds the compressors reduce gain substantially, and the output ceiling caps the digital signal near −1 dBFS. A +12 dB overall cap plus EQ cannot serve moderate or severe loss, which is intentional: it keeps the tool in the "mild difficulty" space and avoids giving false confidence.
 
-### 6.4 Howl/loud-sound guard
+### 6.5 Howl/loud-sound guard
 
 Acoustic feedback (howling) happens when output from earphones leaks back into the microphone. A phone's built-in mic is on the opposite end of the device from the earphones, which reduces coupling, but holding the phone close to the earphones or using a very loud setting can still start a loop. A loop or a sudden very loud sound near the mic drives the input toward full scale.
 
 HearNear's guard watches the **raw microphone level** (before gain/EQ): if RMS stays above **−7 dBFS for 120 ms**, it lowers the output by ~12 dB for 300 ms (1.5 ms attack) and then recovers slowly (~0.8 s time constant). The guard can be switched off for troubleshooting, but is on by default. The guard is not a medical "acoustic trauma" protection guarantee; it is a fast, comprehensible automatic "turn it down" reaction. The UI shows a "Guard turned it down" pill and asks the user to lower Loudness.
 
-### 6.5 Limiter and ceiling
+### 6.6 Limiter and ceiling
 
 After compression and the guard, a **2 ms look-ahead peak limiter** (400 µs attack, 150 ms release) plus a hard ceiling at **0.89 of full scale** (≈ −1 dBFS) prevents digital overshoot from producing harsh clipping in the earphones. The 2 ms look-ahead is inaudible for this use and buys protection against sudden transients. Again: a digital ceiling is not a sound-pressure limit at the eardrum.
 
@@ -113,7 +135,8 @@ After compression and the guard, a **2 ms look-ahead peak limiter** (400 µs att
 
 ## 8. Usability for an older adult
 
-- One clean screen with a professional neutral palette, large controls (Start/Stop is 70 dp tall; loudness buttons 84×74 dp), and only essential text: output status, live level, loudness, sound style, guard, and concise safety notes.
+- One clean screen with a professional neutral palette, large controls (Start/Stop is 70 dp tall; loudness buttons 84×74 dp), and only essential text: output status, live level, loudness, sound style, noise reduction, guard, and concise safety notes.
+- Noise reduction is a plain three-button row (**Off / Light / Strong**) with a one-line honest hint ("Eases steady background noise. Speech may still be hard in noisy places.") and Light as the default. The user can always return to Off; no hidden menus or jargon such as "Wiener" or "SNR" appear in the UI.
 - No tips or footer paragraphs, no small toggles hidden in menus for the main flow. When both wired and Bluetooth outputs are connected, a single **Change** button appears while stopped.
 - The output card shows the connected device and whether it is wired or Bluetooth (with "Delay may be noticeable"), refuses unsafe starts, and the live meter gives simple "Low / Good / Loud" feedback without requiring interpretation of numbers.
 - Errors are concise and action-oriented ("Connect wired earphones or Bluetooth earbuds first…", "Another app is controlling audio right now…").
@@ -126,9 +149,10 @@ After compression and the guard, a **2 ms look-ahead peak limiter** (400 µs att
 | --- | --- | --- |
 | Presbycusis starts in high frequencies, hurts consonant clarity; amplification/OTC hearing aids are options after evaluation | NIDCD | High-shelf + presence boost, no low boost; "not a hearing aid" framing; red-flag guidance |
 | PSAPs are not alternatives to hearing aids; hearing-aid apps performed inconsistently vs a hearing aid | FDA; Nguyen et al. 2022 | Positioning as listening companion; conservative gain; audiologist advice; no medical claims |
-| Smartphone app latency target ~20 ms; Android apps often fail; Bluetooth much worse | Ni & Kehtarnavaz 2022; Nguyen et al. 2022; Stone & Moore 1999 | Native app; wired preferred, Bluetooth accepted with delay notice; native rate/frames-per-buffer; low-latency mode; tiny DSP; phone built-in mic; silent until safe route verified; abort on unsafe routes |
+| Smartphone app latency target ~20 ms; Android apps often fail; Bluetooth much worse | Ni & Kehtarnavaz 2022; Nguyen et al. 2022; Stone & Moore 1999 | Native app; wired preferred, Bluetooth accepted with delay notice; native rate/frames-per-buffer; low-latency mode; tiny DSP (5.3 ms STFT frame + 2 ms limiter); phone built-in mic; silent until safe route verified; abort on unsafe routes |
 | WDRC helps soft speech without making loud sounds painful | Ni & Kehtarnavaz 2022; hearing-aid practice | Two-band WDRC in native app, full-band WDRC in web app |
-| Multi-band/wider feature sets can cost latency; NR gains are inconsistent | Nguyen et al. 2022; Ni & Kehtarnavaz 2022 | No heavy NR or beamforming in v1; proximity advice instead |
+| Digital NR in hearing aids shows no consistent speech-intelligibility gain, but often reduces noise annoyance and improves preference/comfort; preferred strength and distortion tolerance vary between listeners; low-delay filter banks need enough resolution to limit artefacts | Lakshmi et al. 2021; Brons et al. 2014; Reinten et al. 2023; Dong et al. 2024; Schasse et al. 2015 | v1.3 optional single-channel STFT NR: Off / Light (≤8 dB) / Strong (≤12 dB), default Light; DD Wiener gain, minimum-statistics noise tracking, spectral smoothing and floor; honest comfort framing and UI caveat; proximity advice remains the primary SNR strategy |
+| Smartphone-app NR evidence is mixed and feature-rich processing costs latency | Nguyen et al. 2022; Ni & Kehtarnavaz 2022 | No deep-learning denoising, beamforming or source separation; only a small deterministic STFT stage with capped attenuation |
 | High-frequency gain ~0.3 dB per dB of threshold loss (NAL-R shape) | Byrne & Dillon 1986 | Ear-safe, modest shelf shape inspired by NAL-R direction, capped at +12 dB |
 | Safe listening: 80 dB ~40 h/week, 90 dB ~4 h/week | WHO | Startup volume cap; concise start-soft safety guidance; layered limiting; warnings |
 | Loudness at the ear cannot be inferred from dBFS | Engineering principle | No claim of calibrated output; digital ceiling only; adult supervision |
@@ -137,10 +161,11 @@ After compression and the guard, a **2 ms look-ahead peak limiter** (400 µs att
 
 - **No audiogram-based fitting.** The next meaningful upgrade is a clinically supervised hearing test followed by frequency-specific gain. Self-administered audiometry on consumer earphones is error-prone and is not included.
 - **No real-ear or output-SPL calibration.** A calibrated measurement microphone/coupler would be needed to make loudness claims.
-- **No measured on-device latency or background behavior.** This build environment has no physical Android device; latency, background/screen-off audio, notification controls, and dark-theme rendering must be verified on the target phone. Candidate tools: `adb shell dumpsys media.audio_flinger`, audio loopback measurements, or simply supervised conversation trials.
+- **No measured on-device latency, noise-reduction listening benefit, or background behavior.** This build environment has no physical Android device; latency, noise-reduction sound quality/preference on Mom's earphones, background/screen-off audio, notification controls, and dark-theme rendering must be verified on the target phone. Candidate tools: `adb shell dumpsys media.audio_flinger`, audio loopback measurements, or simply supervised conversation trials with Off / Light / Strong.
 - **Background listening is not immune to OEM battery savers.** A foreground service with `microphone` and `mediaPlayback` types plus a partial wake lock is the standard Android mechanism, but vendor power management may still interrupt long screen-off sessions unless the app is exempted from battery optimization.
-- **No broadband or deep-learning noise reduction, no directional processing, no telecoil, no streaming features; Bluetooth is used only as an output route, never as a microphone source.**
-- **No clinical validation of benefit** (speech-in-noise testing, caregiver/patient-reported outcomes). Those would be the right next step before recommending it more widely.
+- **No deep-learning denoising, directional processing, beamforming, source separation, telecoil, or streaming features.** v1.3 includes only a small single-channel spectral noise reducer with capped attenuation (Off / Light / Strong). It works best on steady noise; it cannot separate competing talkers or recover speech buried in strong broadband/babble noise, can colour or thin voices, and may treat sustained steady tones as noise. Bluetooth is used only as an output route, never as a microphone source.
+- **No listener validation of noise reduction.** Repository tests verify signal-level behaviour (steady-noise attenuation, SNR on synthetic speech-like bursts, preservation of bursts, ceiling safety, Off transparency); they do not establish speech-intelligibility benefit, preference, or artefact absence for a person with hearing loss. The cited evidence mostly comes from hearing aids and other algorithms, so treat Light as a starting point and let the listener choose Off or Light if Strong sounds unnatural.
+- **No clinical validation of benefit** (speech-in-noise testing, caregiver/patient-reported outcomes). Those remain the right next step before recommending it more widely; physical proximity and quieter seating are still the most reliable ways to improve SNR.
 - **English-only UI, single user, mono output.**
 - **Feedback prevention is rule-based** (routing checks, moderate gain, guard, concise safety warnings), not adaptive notch filtering; severe feedback should be handled by lowering gain, repositioning the phone, or changing earphones.
 
@@ -158,5 +183,12 @@ After compression and the guard, a **2 ms look-ahead peak limiter** (400 µs att
 10. World Health Organization. *Deafness and hearing loss: Safe listening.* https://www.who.int/news-room/questions-and-answers/item/deafness-and-hearing-loss-safe-listening
 11. U.S. Occupational Safety and Health Administration. *Occupational Noise Exposure* (85 dBA 8-hour time-weighted average). https://www.osha.gov/noise
 12. Web Audio API specification (AudioWorklet, AudioContext.setSinkId, DynamicsCompressorNode). https://www.w3.org/TR/webaudio/
+13. Lakshmi MSK, Rout A, O'Donoghue CR. A systematic review and meta-analysis of digital noise reduction hearing aids in adults. *Disability and Rehabilitation: Assistive Technology.* 2021;16(2):120–129. doi:10.1080/17483107.2019.1642394. https://pubmed.ncbi.nlm.nih.gov/31502900/
+14. Brons I, Houben R, Dreschler WA. Effects of noise reduction on speech intelligibility, perceived listening effort, and personal preference in hearing-impaired listeners. *Trends in Hearing.* 2014;18:2331216514553924. doi:10.1177/2331216514553924. https://pubmed.ncbi.nlm.nih.gov/25315377/
+15. Reinten I, de Ronde-Brons I, Houben R, Dreschler W. Individual listener preference for strength of single-microphone noise-reduction; trade-off between noise tolerance and signal distortion tolerance. *Trends in Hearing.* 2023;27:23312165231192304. doi:10.1177/23312165231192304. https://pubmed.ncbi.nlm.nih.gov/37525630/
+16. Dong R, Liu P, Tian X, Wang Y, Chen Y, Zhang J, Yang L, Zhao S, Guan J, Wang S. Influences of noise reduction on speech intelligibility, listening effort, and sound quality among adults with severe to profound hearing loss. *Frontiers in Neuroscience.* 2024;18:1407775. doi:10.3389/fnins.2024.1407775. https://pubmed.ncbi.nlm.nih.gov/39108313/
+17. Ephraim Y, Malah D. Speech enhancement using a minimum mean-square error short-time spectral amplitude estimator. *IEEE Transactions on Acoustics, Speech, and Signal Processing.* 1984;32(6):1109–1121. doi:10.1109/TASSP.1984.1164453.
+18. Martin R. Noise power spectral density estimation based on optimal smoothing and minimum statistics. *IEEE Transactions on Speech and Audio Processing.* 2001;9(5):504–512. doi:10.1109/89.928915.
+19. Schasse A, Gerkmann T, Martin R, Sörgel W, Pilgrim T, Puder H. Two-stage filter-bank system for improved single-channel noise reduction in hearing aids. *IEEE/ACM Transactions on Audio, Speech, and Language Processing.* 2015;23(2):383–393. doi:10.1109/TASLP.2014.2365992.
 
-*Web pages accessed 25 December 2026.*
+*Web pages accessed 25–26 December 2026.*

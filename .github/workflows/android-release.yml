@@ -50,6 +50,7 @@ jobs:
           mkdir -p build/test
           javac -d build/test \
             src/org/antigem/hearnear/DspProcessor.java \
+            src/org/antigem/hearnear/NoiseReducer.java \
             src/org/antigem/hearnear/HearingProfile.java \
             tools/DspSelfTest.java
           java -cp build/test org.antigem.hearnear.DspSelfTest

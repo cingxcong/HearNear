@@ -64,6 +64,7 @@
   };
 
   const profileButtons = Array.from(document.querySelectorAll('.profile-btn'));
+  const noiseButtons = Array.from(document.querySelectorAll('.nr-btn'));
   const DEFAULT_CHECK = {
     title: 'Connect earphones',
     detail: 'Wired or Bluetooth · Phone speaker blocked.'
@@ -97,10 +98,13 @@
     const profile = Object.prototype.hasOwnProperty.call(PROFILES, saved.profile) ? saved.profile : 'CLEAR';
     let gainDb = Number.isFinite(Number(saved.gainDb)) ? Math.round(Number(saved.gainDb)) : PROFILES.CLEAR.baseGainDb;
     gainDb = clamp(gainDb, MIN_GAIN, MAX_GAIN);
+    const savedMode = Number(saved.noiseReduction);
+    const noiseReduction = Number.isInteger(savedMode) && savedMode >= 0 && savedMode <= 2 ? savedMode : 1;
     return {
       profile,
       gainDb,
       guard: saved.guard !== false,
+      noiseReduction,
       micId: typeof saved.micId === 'string' ? saved.micId : '',
       outputId: typeof saved.outputId === 'string' ? saved.outputId : ''
     };
@@ -110,6 +114,7 @@
       profile: state.profile,
       gainDb: state.gainDb,
       guard: state.guard,
+      noiseReduction: state.noiseReduction,
       micId: state.micId,
       outputId: state.outputId
     });
@@ -167,6 +172,9 @@
   function updateControlsUi() {
     profileButtons.forEach((btn) => {
       btn.setAttribute('aria-pressed', btn.dataset.profile === state.profile ? 'true' : 'false');
+    });
+    noiseButtons.forEach((btn) => {
+      btn.setAttribute('aria-pressed', Number(btn.dataset.nr) === state.noiseReduction ? 'true' : 'false');
     });
     el.guardToggle.checked = state.guard;
     updateGainUi();
@@ -301,19 +309,260 @@
 
   /* ---------- AudioWorklet source (embedded so the page also works offline) ---------- */
   const WORKLET_SOURCE = `
+class SpectralNoiseReducer {
+  constructor(sr) {
+    this.sr = sr;
+    const target = Math.round(sr * 0.005333);
+    let n = 128;
+    while (n < target && n < 1024) n <<= 1;
+    this.n = n;
+    this.hop = n >> 1;
+    this.bins = (n >> 1) + 1;
+    this.hopSec = this.hop / sr;
+
+    this.window = new Float64Array(n);
+    for (let i = 0; i < n; i++) this.window[i] = Math.sqrt(0.5 - 0.5 * Math.cos(2 * Math.PI * i / n));
+    this.cosTable = new Float64Array(n >> 1);
+    this.sinTable = new Float64Array(n >> 1);
+    for (let i = 0; i < (n >> 1); i++) {
+      const a = 2 * Math.PI * i / n;
+      this.cosTable[i] = Math.cos(a);
+      this.sinTable[i] = Math.sin(a);
+    }
+
+    this.inFrame = new Float64Array(n);
+    this.ola = new Float64Array(n);
+    this.fifo = new Float64Array(n);
+    this.re = new Float64Array(n);
+    this.im = new Float64Array(n);
+    this.power = new Float64Array(this.bins);
+    this.smoothPower = new Float64Array(this.bins);
+    this.min1 = new Float64Array(this.bins);
+    this.min2 = new Float64Array(this.bins);
+    this.noisePsd = new Float64Array(this.bins);
+    this.prevClean = new Float64Array(this.bins);
+    this.rawGain = new Float64Array(this.bins);
+    this.smoothGain = new Float64Array(this.bins);
+
+    this.alphaSmooth = Math.exp(-this.hopSec / 0.05);
+    this.alphaNoiseDown = Math.exp(-this.hopSec / 0.18);
+    this.alphaNoiseUp = Math.exp(-this.hopSec / 0.75);
+    this.alphaMode = 1 - Math.exp(-this.hopSec / 0.08);
+    this.subWindowFrames = Math.max(8, Math.round(0.5 / this.hopSec));
+    this.eps = 1e-12;
+    this.alphaDD = 0.95;
+    this.xiMin = 0.002;
+    this.xiMax = 1000;
+    this.noiseBias = 1.6;
+    this.reset();
+  }
+
+  reset() {
+    this.inFrame.fill(0);
+    this.ola.fill(0);
+    this.fifo.fill(0);
+    this.fifoHead = 0;
+    this.fifoTail = 0;
+    this.fifoCount = 0;
+    this.inFill = 0;
+    this.re.fill(0);
+    this.im.fill(0);
+    this.power.fill(0);
+    this.smoothPower.fill(0);
+    this.min1.fill(Infinity);
+    this.min2.fill(Infinity);
+    this.noisePsd.fill(0);
+    this.prevClean.fill(0);
+    this.rawGain.fill(1);
+    this.smoothGain.fill(1);
+    this.noiseInitialized = false;
+    this.modeInitialized = false;
+    this.subWindowCounter = 0;
+    this.frameCount = 0;
+    this.currentMaxAttenDb = 0;
+    this.targetMaxAttenDb = 0;
+  }
+
+  processSample(x, mode) {
+    if (mode < 0 || mode > 2) mode = 0;
+    this.targetMaxAttenDb = mode === 2 ? 12 : (mode === 1 ? 8 : 0);
+    if (!this.modeInitialized) {
+      this.currentMaxAttenDb = this.targetMaxAttenDb;
+      this.modeInitialized = true;
+    }
+    this.inFrame[this.inFill++] = x;
+    if (this.inFill === this.n) {
+      this.processFrame();
+      this.inFrame.copyWithin(0, this.hop);
+      this.inFill = this.hop;
+    }
+    if (this.fifoCount > 0) {
+      const y = this.fifo[this.fifoHead];
+      this.fifoHead++;
+      if (this.fifoHead >= this.fifo.length) this.fifoHead = 0;
+      this.fifoCount--;
+      return y;
+    }
+    return 0;
+  }
+
+  processFrame() {
+    const n = this.n;
+    const hop = this.hop;
+    const bins = this.bins;
+    const re = this.re;
+    const im = this.im;
+    const win = this.window;
+    const power = this.power;
+
+    for (let i = 0; i < n; i++) {
+      re[i] = this.inFrame[i] * win[i];
+      im[i] = 0;
+    }
+    this.fft(false);
+    for (let k = 0; k < bins; k++) power[k] = re[k] * re[k] + im[k] * im[k] + this.eps;
+
+    if (!this.noiseInitialized) {
+      for (let k = 0; k < bins; k++) {
+        this.smoothPower[k] = power[k];
+        this.min1[k] = power[k];
+        this.min2[k] = power[k];
+        this.noisePsd[k] = power[k] * this.noiseBias;
+        this.prevClean[k] = power[k];
+      }
+      this.noiseInitialized = true;
+      this.subWindowCounter = 0;
+    } else {
+      for (let k = 0; k < bins; k++) {
+        const sp = this.alphaSmooth * this.smoothPower[k] + (1 - this.alphaSmooth) * power[k];
+        this.smoothPower[k] = sp;
+        if (sp < this.min1[k]) this.min1[k] = sp;
+        const target = Math.min(this.min1[k], this.min2[k]) * this.noiseBias;
+        const coeff = target < this.noisePsd[k] ? this.alphaNoiseDown : this.alphaNoiseUp;
+        const updated = this.noisePsd[k] + (1 - coeff) * (target - this.noisePsd[k]);
+        this.noisePsd[k] = updated > this.eps ? updated : this.eps;
+      }
+      this.subWindowCounter++;
+      if (this.subWindowCounter >= this.subWindowFrames) {
+        this.min2.set(this.min1);
+        this.min1.set(this.smoothPower);
+        this.subWindowCounter = 0;
+      }
+    }
+
+    this.frameCount++;
+    this.currentMaxAttenDb += (this.targetMaxAttenDb - this.currentMaxAttenDb) * this.alphaMode;
+    const floorDb = this.currentMaxAttenDb;
+    const floor = floorDb < 0.01 ? 1 : Math.pow(10, -floorDb / 20);
+    const warmup = Math.min(1, (this.frameCount - 1) * this.hopSec / 0.5);
+
+    for (let k = 0; k < bins; k++) {
+      const npsd = this.noisePsd[k] + this.eps;
+      const gamma = power[k] / npsd;
+      let xi = this.alphaDD * (this.prevClean[k] / npsd)
+        + (1 - this.alphaDD) * Math.max(gamma - 1, 0);
+      if (xi < this.xiMin) xi = this.xiMin;
+      else if (xi > this.xiMax) xi = this.xiMax;
+      let g = Math.sqrt(xi / (1 + xi));
+      if (g < floor) g = floor;
+      else if (g > 1) g = 1;
+      this.rawGain[k] = g;
+    }
+
+    for (let k = 0; k < bins; k++) {
+      let g;
+      if (k === 0) g = 0.75 * this.rawGain[0] + 0.25 * this.rawGain[1];
+      else if (k === bins - 1) g = 0.25 * this.rawGain[k - 1] + 0.75 * this.rawGain[k];
+      else g = 0.25 * this.rawGain[k - 1] + 0.5 * this.rawGain[k] + 0.25 * this.rawGain[k + 1];
+      if (g < floor) g = floor;
+      else if (g > 1) g = 1;
+      const gOut = 1 - warmup * (1 - g);
+      this.smoothGain[k] = gOut;
+      this.prevClean[k] = gOut * gOut * power[k];
+    }
+
+    for (let k = 0; k < bins; k++) {
+      re[k] *= this.smoothGain[k];
+      im[k] *= this.smoothGain[k];
+    }
+    for (let k = 1; k < (n >> 1); k++) {
+      re[n - k] = re[k];
+      im[n - k] = -im[k];
+    }
+    im[0] = 0;
+    im[n >> 1] = 0;
+    this.fft(true);
+
+    for (let i = 0; i < n; i++) this.ola[i] += re[i] * win[i];
+    for (let i = 0; i < hop; i++) {
+      this.fifo[this.fifoTail] = this.ola[i];
+      this.fifoTail++;
+      if (this.fifoTail >= this.fifo.length) this.fifoTail = 0;
+      this.fifoCount++;
+    }
+    this.ola.copyWithin(0, hop);
+    this.ola.fill(0, n - hop);
+  }
+
+  fft(inverse) {
+    const n = this.n;
+    const re = this.re;
+    const im = this.im;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      while ((j & bit) !== 0) {
+        j ^= bit;
+        bit >>= 1;
+      }
+      j ^= bit;
+      if (i < j) {
+        const tr = re[i]; re[i] = re[j]; re[j] = tr;
+        const ti = im[i]; im[i] = im[j]; im[j] = ti;
+      }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const half = len >> 1;
+      const step = n / len;
+      for (let i = 0; i < n; i += len) {
+        for (let j = 0; j < half; j++) {
+          const idx = j * step;
+          const wr = this.cosTable[idx];
+          const wi = inverse ? this.sinTable[idx] : -this.sinTable[idx];
+          const u = i + j;
+          const v = u + half;
+          const vr = re[v] * wr - im[v] * wi;
+          const vi = re[v] * wi + im[v] * wr;
+          re[v] = re[u] - vr;
+          im[v] = im[u] - vi;
+          re[u] += vr;
+          im[u] += vi;
+        }
+      }
+    }
+    if (inverse) {
+      for (let i = 0; i < n; i++) {
+        re[i] /= n;
+        im[i] /= n;
+      }
+    }
+  }
+}
+
 class HearNearProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       { name: 'gain', defaultValue: 1, minValue: 0.05, maxValue: 8, automationRate: 'k-rate' },
       { name: 'threshold', defaultValue: -22, minValue: -80, maxValue: 0, automationRate: 'k-rate' },
       { name: 'ratio', defaultValue: 2.6, minValue: 1, maxValue: 20, automationRate: 'k-rate' },
-      { name: 'guard', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
+      { name: 'guard', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'noiseReduction', defaultValue: 1, minValue: 0, maxValue: 2, automationRate: 'k-rate' }
     ];
   }
 
   constructor() {
     super();
     this.sr = sampleRate;
+    this.nr = new SpectralNoiseReducer(this.sr);
     this.rmsPower = 1e-12;
     this.compGain = 1;
     this.mainGain = 1;
@@ -357,6 +606,7 @@ class HearNearProcessor extends AudioWorkletProcessor {
     const thresholdDb = parameters.threshold[0];
     const ratio = Math.max(1, parameters.ratio[0]);
     const guardOn = parameters.guard[0] >= 0.5;
+    const nrMode = Math.round(parameters.noiseReduction ? parameters.noiseReduction[0] : 0);
     const slope = 1 - 1 / ratio;
     const halfKnee = this.kneeDb / 2;
 
@@ -394,7 +644,8 @@ class HearNearProcessor extends AudioWorkletProcessor {
     }
 
     for (let i = 0; i < n; i++) {
-      let x = src ? src[i] : 0;
+      const raw = src ? src[i] : 0;
+      let x = this.nr.processSample(raw, nrMode);
 
       this.mainGain += (gainTarget - this.mainGain) * this.gainCoeff;
       x *= this.mainGain;
@@ -497,7 +748,8 @@ registerProcessor('hearnear-processor', HearNearProcessor);
         gain: dbToLin(state.gainDb),
         threshold: p.thresholdDb,
         ratio: p.ratio,
-        guard: state.guard ? 1 : 0
+        guard: state.guard ? 1 : 0,
+        noiseReduction: state.noiseReduction
       }
     });
 
@@ -537,6 +789,9 @@ registerProcessor('hearnear-processor', HearNearProcessor);
     n.processor.parameters.get('threshold').setTargetAtTime(p.thresholdDb, now, tc);
     n.processor.parameters.get('ratio').setTargetAtTime(p.ratio, now, tc);
     n.processor.parameters.get('guard').setValueAtTime(state.guard ? 1 : 0, now);
+    if (n.processor.parameters.has('noiseReduction')) {
+      n.processor.parameters.get('noiseReduction').setValueAtTime(state.noiseReduction, now);
+    }
     if (!state.guard) {
       el.guardPill.hidden = true;
       runtime.guardActive = false;
@@ -559,7 +814,8 @@ registerProcessor('hearnear-processor', HearNearProcessor);
     const rate = ctx.sampleRate ? (ctx.sampleRate / 1000).toFixed(1) + ' kHz' : 'unknown rate';
     const base = Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : null;
     const out = Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : null;
-    const parts = [`${rate} · custom WDRC + soft limiter`];
+    const nrLabels = ['off', 'light', 'strong'];
+    const parts = [`${rate} · custom WDRC + NR ${nrLabels[state.noiseReduction] || 'light'} + soft limiter`];
     if (base !== null) parts.push(`engine base ${Math.round(base * 1000)} ms${out !== null ? ` + output ${Math.round(out * 1000)} ms` : ''} (phone hardware adds more)`);
     parts.push(`mic: ${labelOf(track, 'default')}`);
     parts.push(`echo cancellation ${s.echoCancellation === false ? 'off' : 'requested off'}`);
@@ -824,6 +1080,18 @@ registerProcessor('hearnear-processor', HearNearProcessor);
     applyAudioParams();
   }
 
+  function chooseNoiseReduction(mode) {
+    if (mode < 0 || mode > 2 || mode === state.noiseReduction) return;
+    state.noiseReduction = mode;
+    saveState();
+    updateControlsUi();
+    applyAudioParams();
+    if (running && runtime) {
+      const nrLabels = ['off', 'light', 'strong'];
+      el.techInfo.textContent = el.techInfo.textContent.replace(/NR (off|light|strong)/, `NR ${nrLabels[mode]}`);
+    }
+  }
+
   async function onMicChange() {
     const wasRunning = running;
     state.micId = el.micSelect.value || '';
@@ -883,6 +1151,9 @@ registerProcessor('hearnear-processor', HearNearProcessor);
     el.louderBtn.addEventListener('click', () => changeGain(+1));
     profileButtons.forEach((btn) => {
       btn.addEventListener('click', () => chooseProfile(btn.dataset.profile));
+    });
+    noiseButtons.forEach((btn) => {
+      btn.addEventListener('click', () => chooseNoiseReduction(Number(btn.dataset.nr)));
     });
     el.guardToggle.addEventListener('change', onGuardToggle);
     el.micSelect.addEventListener('change', onMicChange);

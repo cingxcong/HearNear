@@ -52,6 +52,10 @@ public enum HearingProfile {
     }
 
     public DspProcessor.Params toParams(float gainDb, boolean howlGuard) {
+        return toParams(gainDb, howlGuard, NoiseReducer.MODE_OFF);
+    }
+
+    public DspProcessor.Params toParams(float gainDb, boolean howlGuard, int noiseReductionMode) {
         DspProcessor.Params p = new DspProcessor.Params();
         p.gainDb = clampGain(gainDb);
         p.lowShelfDb = lowShelfDb;
@@ -62,6 +66,7 @@ public enum HearingProfile {
         p.highThrDb = highThrDb;
         p.highRatio = highRatio;
         p.howlGuard = howlGuard;
+        p.noiseReduction = NoiseReducer.clampMode(noiseReductionMode);
         return p;
     }
 
