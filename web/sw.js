@@ -1,5 +1,5 @@
 /* HearNear offline app shell. Bump CACHE when shipping changed files. */
-const CACHE = 'hearnear-web-v1';
+const CACHE = 'hearnear-web-v2';
 const SHELL = [
   './',
   './index.html',

@@ -10,7 +10,7 @@ These notes record what the evidence says about using a phone + earphones as a h
 
 - The user is an older adult, likely with age-related hearing loss, who may not be comfortable with complex apps.
 - Safety and honesty matter more than maximum amplification: this is not a hearing aid and must never discourage a proper audiological evaluation.
-- The best-understood design is **phone built-in microphone → on-device DSP → earphones**. Wired earphones are the lowest-latency baseline; Bluetooth earbuds (A2DP / LE Audio) were added in v1.1 for convenience, with delay disclosed and an explicit preference for wired when latency matters.
+- The best-understood design is **phone built-in microphone → on-device DSP → earphones**. Wired earphones are the lowest-latency baseline; Bluetooth earbuds (A2DP / LE Audio) were added in v1.1 for convenience, with delay disclosed and an explicit preference for wired when latency matters. v1.2 adds Android foreground-service listening (background and screen off) and automatic system light/dark theme.
 - No cloud processing, no recording, no tracking.
 
 ## 2. What age-related hearing loss is like
@@ -61,7 +61,7 @@ When a person hears a voice through earphones while also hearing it directly (or
 
 ## 5. Why the browser version is a fallback, not the default
 
-Web Audio adds an audio-thread hop through the browser's media pipeline, and both input and output routing depend on the browser and OS. `AudioContext.baseLatency` / `outputLatency` in Chrome are only estimates, Safari/Firefox vary, and device labels are often hidden until microphone permission is granted. `setSinkId` for choosing an output is not universally available. Several mobile browsers still show echo and latency problems that native apps avoid. The PWA is useful because it needs no installation, works on iPhone/iPad, and can be hosted anywhere; it is not the primary recommendation for Android.
+Web Audio adds an audio-thread hop through the browser's media pipeline, and both input and output routing depend on the browser and OS. `AudioContext.baseLatency` / `outputLatency` in Chrome are only estimates, Safari/Firefox vary, and device labels are often hidden until microphone permission is granted. `setSinkId` for choosing an output is not universally available. Several mobile browsers still show echo and latency problems that native apps avoid, and mobile browsers suspend microphone capture and audio for hidden pages, so the PWA cannot reliably listen with the screen off. The PWA is useful because it needs no installation, works on iPhone/iPad, follows the system light/dark theme automatically, and can be hosted anywhere; it is not the primary recommendation for Android.
 
 ## 6. Signal processing choices
 
@@ -117,7 +117,8 @@ After compression and the guard, a **2 ms look-ahead peak limiter** (400 µs att
 - No tips or footer paragraphs, no small toggles hidden in menus for the main flow. When both wired and Bluetooth outputs are connected, a single **Change** button appears while stopped.
 - The output card shows the connected device and whether it is wired or Bluetooth (with "Delay may be noticeable"), refuses unsafe starts, and the live meter gives simple "Low / Good / Loud" feedback without requiring interpretation of numbers.
 - Errors are concise and action-oriented ("Connect wired earphones or Bluetooth earbuds first…", "Another app is controlling audio right now…").
-- Screen is kept on while listening and listening stops automatically when the app is left, the earbuds disconnect, or the route moves to the speaker, so nothing stays "live" accidentally.
+- Listening continues in the background and with the screen off using an Android foreground service with an ongoing notification and a prominent **Stop listening** action. Swiping the app away from recent apps, tapping Stop, disconnecting the earbuds, losing audio focus, or moving the route to the speaker stops listening, so nothing stays "live" accidentally.
+- The palette follows the system light/dark setting automatically on Android (separate `values/` and `values-night/` resources) and in the web PWA (`prefers-color-scheme`), keeping contrast and large controls readable day or night.
 
 ## 9. Evidence-to-design summary
 
@@ -136,7 +137,8 @@ After compression and the guard, a **2 ms look-ahead peak limiter** (400 µs att
 
 - **No audiogram-based fitting.** The next meaningful upgrade is a clinically supervised hearing test followed by frequency-specific gain. Self-administered audiometry on consumer earphones is error-prone and is not included.
 - **No real-ear or output-SPL calibration.** A calibrated measurement microphone/coupler would be needed to make loudness claims.
-- **No measured on-device latency.** This build environment has no physical Android device; latency must be verified on the target phone. Candidate tools: `adb shell dumpsys media.audio_flinger`, audio loopback measurements, or simply supervised conversation trials.
+- **No measured on-device latency or background behavior.** This build environment has no physical Android device; latency, background/screen-off audio, notification controls, and dark-theme rendering must be verified on the target phone. Candidate tools: `adb shell dumpsys media.audio_flinger`, audio loopback measurements, or simply supervised conversation trials.
+- **Background listening is not immune to OEM battery savers.** A foreground service with `microphone` and `mediaPlayback` types plus a partial wake lock is the standard Android mechanism, but vendor power management may still interrupt long screen-off sessions unless the app is exempted from battery optimization.
 - **No broadband or deep-learning noise reduction, no directional processing, no telecoil, no streaming features; Bluetooth is used only as an output route, never as a microphone source.**
 - **No clinical validation of benefit** (speech-in-noise testing, caregiver/patient-reported outcomes). Those would be the right next step before recommending it more widely.
 - **English-only UI, single user, mono output.**

@@ -3,8 +3,11 @@ package org.antigem.hearnear;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -17,62 +20,78 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.List;
 import java.util.Locale;
 
 /**
  * One-screen, large-type UI for HearNear. Works with wired earphones and
- * Bluetooth earbuds while always using the phone's own microphone. Built only
- * with Android framework classes: no third-party libraries, no network access.
+ * Bluetooth earbuds while always using the phone's own microphone. Audio runs
+ * in a foreground service so listening continues in the background and with
+ * the screen off. Built only with Android framework classes: no third-party
+ * libraries, no network access. Colors follow the system light/dark theme.
  */
 public final class MainActivity extends Activity {
-    private static final int REQ_MIC = 4107;
+    private static final int REQ_PERMISSIONS = 4107;
 
-    // Palette
-    private static final int BG = 0xFFF3F5F4;
-    private static final int BG_DEEP = 0xFFEDF1F0;
-    private static final int CARD = 0xFFFFFFFF;
-    private static final int INK = 0xFF13272B;
-    private static final int INK_SOFT = 0xFF4A5D61;
-    private static final int MUTED = 0xFF728286;
-    private static final int LINE = 0xFFE1E7E6;
-    private static final int TEAL = 0xFF0C6B70;
-    private static final int TEAL_DEEP = 0xFF085055;
-    private static final int TEAL_SOFT = 0xFFE9F4F2;
-    private static final int TEAL_LINE = 0xFFC5E1DD;
-    private static final int GREEN = 0xFF0B7A5E;
-    private static final int RED = 0xFFB3261E;
-    private static final int AMBER_BG = 0xFFFEF6E7;
-    private static final int AMBER_LINE = 0xFFF0DDB8;
-    private static final int AMBER_INK = 0xFF6A4A12;
-    private static final int AMBER_DOT = 0xFFD08A1C;
+    // Palette loaded from values/ (light) or values-night/ (dark)
+    private int cBg;
+    private int cBgDeep;
+    private int cCard;
+    private int cInk;
+    private int cInkSoft;
+    private int cMuted;
+    private int cLine;
+    private int cTeal;
+    private int cTealDeep;
+    private int cTealSoft;
+    private int cTealLine;
+    private int cTealFill;
+    private int cGreen;
+    private int cRed;
+    private int cAmberBg;
+    private int cAmberLine;
+    private int cAmberInk;
+    private int cAmberDot;
+    private int cField;
+    private int cLiveBg;
+    private int cErrorBg;
+    private int cErrorLine;
+    private int cErrorInk;
+    private int cGuardBg;
+    private int cGuardLine;
+    private int cSafetyIconBg;
+    private int cSafetyIconInk;
+    private int cSafetyTitle;
+    private int cMeterBg;
+    private int cMeterTick;
+    private int cRippleTeal;
     private static final int WHITE = 0xFFFFFFFF;
 
     // State
     private SharedPreferences prefs;
     private AudioManager audioManager;
-    private AudioEngine engine;
+    private ListeningService service;
+    private boolean bound = false;
+    private boolean resumed = false;
     private Handler mainHandler;
     private HearingProfile profile = HearingProfile.CLEAR;
     private float gainDb = 6f;
@@ -80,11 +99,6 @@ public final class MainActivity extends Activity {
     private boolean running = false;
     private boolean pendingStart = false;
     private String preferredOutputKey = "";
-
-    // Audio focus / safe-start system volume
-    private AudioFocusRequest focusRequest;
-    private int savedSystemVolume = -1;
-    private int cappedSystemVolume = -1;
 
     // Views
     private View statusDot;
@@ -106,41 +120,57 @@ public final class MainActivity extends Activity {
     private float meterSmoothDb = -90f;
     private String lastLiveRoute = "";
 
-    private final AudioEngine.Listener engineListener = new AudioEngine.Listener() {
+    private final ListeningService.Listener serviceListener = new ListeningService.Listener() {
         @Override
-        public void onRuntimeError(final String message) {
+        public void onListeningStateChanged() {
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (running) {
-                        stopListening(message, true);
-                    } else {
-                        showMessage(message, true);
+                    if (service != null) {
+                        syncFromService();
                     }
                 }
             });
         }
 
         @Override
-        public void onGuardChanged(boolean active) {
-            // The meter loop reads engine.isGuardActive() at 12 Hz, so the UI
-            // stays correct even if a guard transition is shorter than a tick.
+        public void onListeningStopped(final String message, final boolean isError) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (service == null) {
+                        return;
+                    }
+                    syncFromService();
+                    if (message != null && !message.isEmpty()) {
+                        showMessage(message, isError);
+                    }
+                }
+            });
         }
     };
 
-    private final AudioManager.OnAudioFocusChangeListener focusListener =
-            new AudioManager.OnAudioFocusChangeListener() {
-                @Override
-                public void onAudioFocusChange(int change) {
-                    if (change == AudioManager.AUDIOFOCUS_LOSS
-                            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                        if (running) {
-                            stopListening("Listening stopped because another app started using audio. Tap Start to resume.", false);
-                        }
-                    }
-                }
-            };
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder binder) {
+            service = ((ListeningService.LocalBinder) binder).getService();
+            service.setListener(serviceListener);
+            if (service.isRunning()) {
+                service.updateParams(currentParams());
+            }
+            syncFromService();
+            String pending = service.takePendingError();
+            if (pending != null && !pending.isEmpty()) {
+                showMessage(pending, true);
+            }
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            service = null;
+            syncFromService();
+        }
+    };
 
     private final AudioDeviceCallback deviceCallback = new AudioDeviceCallback() {
         @Override
@@ -150,19 +180,8 @@ public final class MainActivity extends Activity {
 
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
-            // Stop if the earbuds we were using went away. Check the exact key
-            // so an unrelated device change does not interrupt listening.
-            if (running && engine != null) {
-                String key = engine.getOutputKey();
-                if (key != null && !key.isEmpty()
-                        && !AudioRoute.isOutputAvailable(audioManager, key)) {
-                    String msg = engine.isOutputWireless()
-                            ? "Bluetooth earbuds disconnected. Listening stopped."
-                            : "Earphones unplugged. Listening stopped.";
-                    stopListening(msg, true);
-                    return;
-                }
-            }
+            // The foreground service stops listening if the active output is
+            // lost; the activity only refreshes the picker and status card.
             refreshDeviceState();
         }
     };
@@ -170,10 +189,10 @@ public final class MainActivity extends Activity {
     private final Runnable meterLoop = new Runnable() {
         @Override
         public void run() {
-            if (!running || engine == null) {
+            if (!running || !resumed || service == null) {
                 return;
             }
-            float db = engine.getInputLevelDb();
+            float db = service.getInputLevelDb();
             if (Float.isNaN(db) || db < -90f) {
                 db = -90f;
             } else if (db > 0f) {
@@ -186,7 +205,7 @@ public final class MainActivity extends Activity {
             }
             meterView.setLevelDb(meterSmoothDb);
 
-            boolean guard = engine.isGuardActive();
+            boolean guard = service.isGuardActive();
             tvGuard.setVisibility(guard ? View.VISIBLE : View.GONE);
 
             String route = liveRouteText();
@@ -201,16 +220,50 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        loadPalette();
         prefs = getSharedPreferences("hearnear", MODE_PRIVATE);
         loadState();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         mainHandler = new Handler(Looper.getMainLooper());
-        engine = new AudioEngine(this, engineListener);
 
         buildUi();
         updateControlsUi();
         refreshDeviceState();
         updateToggleUi();
+    }
+
+    private void loadPalette() {
+        cBg = getColor(R.color.hn_bg);
+        cBgDeep = getColor(R.color.hn_bg_deep);
+        cCard = getColor(R.color.hn_card);
+        cInk = getColor(R.color.hn_ink);
+        cInkSoft = getColor(R.color.hn_ink_soft);
+        cMuted = getColor(R.color.hn_muted);
+        cLine = getColor(R.color.hn_line);
+        cTeal = getColor(R.color.hn_teal);
+        cTealDeep = getColor(R.color.hn_teal_deep);
+        cTealSoft = getColor(R.color.hn_teal_soft);
+        cTealLine = getColor(R.color.hn_teal_line);
+        cTealFill = getColor(R.color.hn_teal_fill);
+        cGreen = getColor(R.color.hn_green);
+        cRed = getColor(R.color.hn_red);
+        cAmberBg = getColor(R.color.hn_amber_bg);
+        cAmberLine = getColor(R.color.hn_amber_line);
+        cAmberInk = getColor(R.color.hn_amber_ink);
+        cAmberDot = getColor(R.color.hn_amber_dot);
+        cField = getColor(R.color.hn_field);
+        cLiveBg = getColor(R.color.hn_live_bg);
+        cErrorBg = getColor(R.color.hn_error_bg);
+        cErrorLine = getColor(R.color.hn_error_line);
+        cErrorInk = getColor(R.color.hn_error_ink);
+        cGuardBg = getColor(R.color.hn_guard_bg);
+        cGuardLine = getColor(R.color.hn_guard_line);
+        cSafetyIconBg = getColor(R.color.hn_safety_icon_bg);
+        cSafetyIconInk = getColor(R.color.hn_safety_icon_ink);
+        cSafetyTitle = getColor(R.color.hn_safety_title);
+        cMeterBg = getColor(R.color.hn_meter_bg);
+        cMeterTick = getColor(R.color.hn_meter_tick);
+        cRippleTeal = getColor(R.color.hn_ripple_teal);
     }
 
     /* ------------------------------------------------------------------ */
@@ -240,9 +293,9 @@ public final class MainActivity extends Activity {
         return profile.toParams(gainDb, guardEnabled);
     }
 
-    private void pushParamsToEngine() {
-        if (engine != null) {
-            engine.updateParams(currentParams());
+    private void pushParamsToService() {
+        if (service != null) {
+            service.updateParams(currentParams());
         }
     }
 
@@ -254,7 +307,7 @@ public final class MainActivity extends Activity {
         gainDb = next;
         saveState();
         updateGainUi();
-        pushParamsToEngine();
+        pushParamsToService();
     }
 
     private void chooseProfile(HearingProfile next) {
@@ -263,21 +316,39 @@ public final class MainActivity extends Activity {
         saveState();
         updateProfileUi();
         updateGainUi();
-        pushParamsToEngine();
+        pushParamsToService();
     }
 
     /* ------------------------------------------------------------------ */
     /* Listening lifecycle                                                */
     /* ------------------------------------------------------------------ */
 
+    private boolean hasMicPermission() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasNotificationPermission() {
+        return Build.VERSION.SDK_INT < 33
+                || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+    }
+
     private void onTogglePressed() {
         if (running) {
-            stopListening(null, false);
+            stopListening();
             return;
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        boolean needMic = !hasMicPermission();
+        boolean needNotifications = Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission();
+        if (needMic || needNotifications) {
             pendingStart = true;
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            if (Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(new String[]{
+                        Manifest.permission.RECORD_AUDIO,
+                        "android.permission.POST_NOTIFICATIONS"
+                }, REQ_PERMISSIONS);
+            } else {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMISSIONS);
+            }
             return;
         }
         startListening();
@@ -286,171 +357,89 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != REQ_MIC) {
+        if (requestCode != REQ_PERMISSIONS) {
             return;
         }
-        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
         boolean shouldStart = pendingStart;
         pendingStart = false;
-        if (granted && shouldStart) {
-            startListening();
-        } else if (shouldStart) {
+        if (!shouldStart) {
+            return;
+        }
+        if (!hasMicPermission()) {
             showMessage("Microphone permission is needed. Allow it in Android Settings > Apps > HearNear > Permissions.", true);
+            return;
+        }
+        startListening();
+        if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
+            showMessage("Listening started. Notifications are off, so the background Stop button may be hidden. Allow notifications for HearNear in Android Settings.", false);
         }
     }
 
     private void startListening() {
         hideMessage();
-        if (running) {
-            return;
+        pendingStart = false;
+        try {
+            ListeningService.sendStart(this, profile.name(), gainDb, guardEnabled, preferredOutputKey);
+        } catch (Exception e) {
+            showMessage("Could not start background listening. Keep HearNear open and try again.", true);
         }
-        AudioRoute.Output target = AudioRoute.chooseOutput(audioManager, preferredOutputKey);
-        if (target == null) {
-            refreshDeviceState();
-            showMessage("Connect wired earphones or Bluetooth earbuds first. Phone speaker output is blocked.", true);
-            return;
-        }
-
-        if (!requestAudioFocus()) {
-            showMessage("Another app is controlling audio right now. Close it and try again.", true);
-            return;
-        }
-        applySafeStartVolume();
-
-        boolean ok = engine.start(currentParams(), preferredOutputKey);
-        if (!ok) {
-            restoreSafeStartVolume();
-            abandonAudioFocus();
-            running = false;
-            updateToggleUi();
-            refreshDeviceState();
-            showMessage(engine.getLastError(), true);
-            return;
-        }
-
-        running = true;
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        cardLive.setVisibility(View.VISIBLE);
-        tvGuard.setVisibility(View.GONE);
-        meterSmoothDb = -90f;
-        meterView.reset();
-        lastLiveRoute = "";
-        tvLiveRoute.setText(liveRouteText());
-        lastLiveRoute = tvLiveRoute.getText().toString();
-        refreshDeviceState();
-        updateToggleUi();
-
-        mainHandler.removeCallbacks(meterLoop);
-        mainHandler.post(meterLoop);
     }
 
-    private void stopListening(String message, boolean isError) {
-        running = false;
-        pendingStart = false;
-        mainHandler.removeCallbacks(meterLoop);
-        if (engine != null) {
-            engine.stop();
-        }
-        abandonAudioFocus();
-        restoreSafeStartVolume();
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
-        cardLive.setVisibility(View.GONE);
-        tvGuard.setVisibility(View.GONE);
-        meterView.reset();
-        tvLiveRoute.setText("");
-        lastLiveRoute = "";
-        updateToggleUi();
-        refreshDeviceState();
-        if (message != null && !message.isEmpty()) {
-            showMessage(message, isError);
+    private void stopListening() {
+        hideMessage();
+        try {
+            ListeningService.sendStop(this);
+        } catch (Exception e) {
+            showMessage("Could not stop listening. Tap Stop listening again, or swipe HearNear away from recent apps.", true);
         }
     }
 
     private String liveRouteText() {
-        if (engine == null) {
+        if (service == null) {
             return "";
         }
-        String input = engine.getInputRouteName();
+        String input = service.getInputRouteName();
         if (input == null || input.isEmpty()) {
             input = "Phone microphone";
         }
-        String output = engine.getOutputRouteName();
+        String output = service.getOutputRouteName();
         if (output == null || output.isEmpty()) {
             output = "earphones";
         }
         String base = input + " \u2192 " + output;
-        if (engine.isOutputWireless()) {
+        if (service.isOutputWireless()) {
             base += " \u00B7 Delay may be noticeable";
         }
         return base;
     }
 
-    private boolean requestAudioFocus() {
-        abandonAudioFocus();
-        AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build();
-        focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(false)
-                .setWillPauseWhenDucked(true)
-                .setOnAudioFocusChangeListener(focusListener, mainHandler)
-                .build();
-        int result = audioManager.requestAudioFocus(focusRequest);
-        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            focusRequest = null;
-            return false;
-        }
-        return true;
-    }
-
-    private void abandonAudioFocus() {
-        if (focusRequest != null) {
-            try {
-                audioManager.abandonAudioFocusRequest(focusRequest);
-            } catch (Exception ignored) { }
-            focusRequest = null;
-        }
-    }
-
-    /**
-     * If the media volume is already high, lower it to half for startup and
-     * remember it. On stop we restore it only if the user did not change it.
-     */
-    private void applySafeStartVolume() {
-        savedSystemVolume = -1;
-        cappedSystemVolume = -1;
-        try {
-            int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            int current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-            if (max > 0 && current > Math.round(max * 0.65f)) {
-                int safe = Math.max(1, Math.round(max * 0.5f));
-                if (safe < current) {
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, safe, 0);
-                    savedSystemVolume = current;
-                    cappedSystemVolume = safe;
-                    Toast.makeText(this, "Phone volume lowered for a safe start", Toast.LENGTH_LONG).show();
-                }
+    private void syncFromService() {
+        boolean nowRunning = service != null && service.isRunning();
+        boolean changed = nowRunning != running;
+        running = nowRunning;
+        mainHandler.removeCallbacks(meterLoop);
+        if (running) {
+            if (changed) {
+                tvGuard.setVisibility(View.GONE);
+                meterSmoothDb = -90f;
+                meterView.reset();
+                lastLiveRoute = "";
             }
-        } catch (Exception ignored) {
-            savedSystemVolume = -1;
-            cappedSystemVolume = -1;
+            cardLive.setVisibility(View.VISIBLE);
+            tvLiveRoute.setText(liveRouteText());
+            lastLiveRoute = tvLiveRoute.getText().toString();
+            if (resumed) {
+                mainHandler.post(meterLoop);
+            }
+        } else {
+            cardLive.setVisibility(View.GONE);
+            tvGuard.setVisibility(View.GONE);
+            meterView.reset();
+            tvLiveRoute.setText("");
+            lastLiveRoute = "";
         }
-    }
-
-    private void restoreSafeStartVolume() {
-        if (savedSystemVolume >= 0 && cappedSystemVolume >= 0) {
-            try {
-                int current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                if (current == cappedSystemVolume) {
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, savedSystemVolume, 0);
-                }
-            } catch (Exception ignored) { }
-        }
-        savedSystemVolume = -1;
-        cappedSystemVolume = -1;
+        refreshDeviceState();
+        updateToggleUi();
     }
 
     /* ------------------------------------------------------------------ */
@@ -458,19 +447,29 @@ public final class MainActivity extends Activity {
     /* ------------------------------------------------------------------ */
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        bound = bindService(new Intent(this, ListeningService.class), serviceConnection, Context.BIND_AUTO_CREATE);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (audioManager != null) {
             audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler);
         }
         refreshDeviceState();
+        if (running) {
+            mainHandler.removeCallbacks(meterLoop);
+            mainHandler.post(meterLoop);
+        }
     }
 
     @Override
     protected void onPause() {
-        if (running) {
-            stopListening("Listening stopped. Tap Start to listen again.", false);
-        }
+        resumed = false;
+        mainHandler.removeCallbacks(meterLoop);
         if (audioManager != null) {
             try {
                 audioManager.unregisterAudioDeviceCallback(deviceCallback);
@@ -480,11 +479,24 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        if (bound) {
+            if (service != null) {
+                service.clearListener(serviceListener);
+            }
+            try {
+                unbindService(serviceConnection);
+            } catch (Exception ignored) { }
+            bound = false;
+        }
+        service = null;
+        running = false;
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         mainHandler.removeCallbacks(meterLoop);
-        if (engine != null) {
-            engine.stop();
-        }
         super.onDestroy();
     }
 
@@ -499,14 +511,14 @@ public final class MainActivity extends Activity {
         List<AudioRoute.Output> outputs = AudioRoute.availableOutputs(audioManager);
         AudioRoute.Output chosen = AudioRoute.chooseOutput(audioManager, preferredOutputKey);
         if (chosen != null) {
-            statusDot.setBackground(rounded(GREEN, 50, 0, 0));
+            statusDot.setBackground(rounded(cGreen, 50, 0, 0));
             setSingleLine(tvDeviceTitle, chosen.label);
             boolean wireless = chosen.kind == AudioRoute.KIND_BLUETOOTH;
             tvDeviceDetail.setText(wireless
                     ? "Bluetooth \u00B7 Delay may be noticeable \u00B7 Built-in mic"
                     : "Wired \u00B7 Built-in mic");
         } else {
-            statusDot.setBackground(rounded(AMBER_DOT, 50, 0, 0));
+            statusDot.setBackground(rounded(cAmberDot, 50, 0, 0));
             tvDeviceTitle.setText("Connect earphones");
             tvDeviceDetail.setText("Wired or Bluetooth \u00B7 Phone speaker blocked");
         }
@@ -553,9 +565,9 @@ public final class MainActivity extends Activity {
         btnToggle.setAlpha(canStart ? 1f : 0.45f);
         btnToggle.setText(running ? "Stop listening" : "Start listening");
         if (running) {
-            btnToggle.setBackground(ripple(RED, 20, 0, 0, 0x33FFFFFF));
+            btnToggle.setBackground(ripple(cRed, 20, 0, 0, 0x33FFFFFF));
         } else {
-            btnToggle.setBackground(ripple(GREEN, 20, 0, 0, 0x33FFFFFF));
+            btnToggle.setBackground(ripple(cGreen, 20, 0, 0, 0x33FFFFFF));
         }
     }
 
@@ -585,9 +597,9 @@ public final class MainActivity extends Activity {
     }
 
     private void styleProfileButton(Button b, boolean selected) {
-        b.setBackground(ripple(selected ? TEAL : 0xFFF7F9F8, 14, 1,
-                selected ? TEAL_DEEP : LINE, selected ? 0x40FFFFFF : 0x1A0C6B70));
-        b.setTextColor(selected ? WHITE : INK_SOFT);
+        b.setBackground(ripple(selected ? cTealFill : cField, 14, 1,
+                selected ? cTealDeep : cLine, selected ? 0x40FFFFFF : cRippleTeal));
+        b.setTextColor(selected ? WHITE : cInkSoft);
     }
 
     private void showMessage(String text, boolean isError) {
@@ -597,9 +609,9 @@ public final class MainActivity extends Activity {
         }
         tvMessage.setVisibility(View.VISIBLE);
         tvMessage.setText(text);
-        tvMessage.setTextColor(isError ? 0xFF7C241D : TEAL_DEEP);
-        tvMessage.setBackground(rounded(isError ? 0xFFFDF1EF : TEAL_SOFT, 15, 1,
-                isError ? 0xFFF2C9C3 : TEAL_LINE));
+        tvMessage.setTextColor(isError ? cErrorInk : cTealDeep);
+        tvMessage.setBackground(rounded(isError ? cErrorBg : cTealSoft, 15, 1,
+                isError ? cErrorLine : cTealLine));
     }
 
     private void hideMessage() {
@@ -621,7 +633,7 @@ public final class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{BG, BG_DEEP}));
+                new int[]{cBg, cBgDeep}));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -649,14 +661,14 @@ public final class MainActivity extends Activity {
         BrandMarkView mark = new BrandMarkView(this);
         bar.addView(mark, llp(dp(34), dp(34)));
 
-        TextView brand = makeText("HearNear", 21, INK, true);
+        TextView brand = makeText("HearNear", 21, cInk, true);
         brand.setLetterSpacing(-0.02f);
         bar.addView(brand, withMargins(llp(WRAP, WRAP), 10, 0, 0, 0));
 
         bar.addView(new View(this), llp(0, 1, 1f));
 
-        TextView pill = makeText("Private \u00B7 On-device", 11.5f, TEAL_DEEP, true);
-        pill.setBackground(rounded(TEAL_SOFT, 999, 1, TEAL_LINE));
+        TextView pill = makeText("Private \u00B7 On-device", 11.5f, cTealDeep, true);
+        pill.setBackground(rounded(cTealSoft, 999, 1, cTealLine));
         pill.setPadding(dp(11), dp(6), dp(11), dp(6));
         bar.addView(pill, llp(WRAP, WRAP));
 
@@ -664,22 +676,22 @@ public final class MainActivity extends Activity {
     }
 
     private void buildDeviceCard(LinearLayout root) {
-        LinearLayout card = makeCard(CARD, 20, LINE, 1, 1, 16);
+        LinearLayout card = makeCard(cCard, 20, cLine, 1, 1, 16);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
 
         statusDot = new View(this);
-        statusDot.setBackground(rounded(AMBER_DOT, 50, 0, 0));
+        statusDot.setBackground(rounded(cAmberDot, 50, 0, 0));
         card.addView(statusDot, llp(dp(10), dp(10)));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(eyebrow("OUTPUT"));
 
-        tvDeviceTitle = makeText("Checking audio output\u2026", 17, INK, true);
+        tvDeviceTitle = makeText("Checking audio output\u2026", 17, cInk, true);
         col.addView(tvDeviceTitle, withMargins(llp(MATCH, WRAP), 0, 3, 0, 0));
 
-        tvDeviceDetail = makeText("", 12.5f, INK_SOFT, false);
+        tvDeviceDetail = makeText("", 12.5f, cInkSoft, false);
         tvDeviceDetail.setLineSpacing(0f, 1.2f);
         col.addView(tvDeviceDetail, withMargins(llp(MATCH, WRAP), 0, 3, 0, 0));
 
@@ -688,7 +700,7 @@ public final class MainActivity extends Activity {
         btnSelectOutput = new Button(this);
         btnSelectOutput.setText("Change");
         btnSelectOutput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btnSelectOutput.setTextColor(TEAL_DEEP);
+        btnSelectOutput.setTextColor(cTealDeep);
         btnSelectOutput.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         btnSelectOutput.setAllCaps(false);
         btnSelectOutput.setIncludeFontPadding(false);
@@ -698,7 +710,7 @@ public final class MainActivity extends Activity {
         btnSelectOutput.setMinimumHeight(0);
         btnSelectOutput.setPadding(dp(12), 0, dp(12), 0);
         btnSelectOutput.setStateListAnimator(null);
-        btnSelectOutput.setBackground(ripple(TEAL_SOFT, 12, 1, TEAL_LINE, 0x1F0C6B70));
+        btnSelectOutput.setBackground(ripple(cTealSoft, 12, 1, cTealLine, cRippleTeal));
         btnSelectOutput.setVisibility(View.GONE);
         btnSelectOutput.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -712,7 +724,7 @@ public final class MainActivity extends Activity {
     }
 
     private void buildMessage(LinearLayout root) {
-        tvMessage = makeText("", 14, 0xFF7C241D, false);
+        tvMessage = makeText("", 14, cErrorInk, false);
         tvMessage.setLineSpacing(0f, 1.25f);
         tvMessage.setPadding(dp(14), dp(11), dp(14), dp(11));
         tvMessage.setVisibility(View.GONE);
@@ -741,7 +753,7 @@ public final class MainActivity extends Activity {
     }
 
     private void buildLiveCard(LinearLayout root) {
-        cardLive = makeCard(0xFFF2F9F8, 20, TEAL_LINE, 1, 0, 16);
+        cardLive = makeCard(cLiveBg, 20, cTealLine, 1, 0, 16);
         cardLive.setVisibility(View.GONE);
 
         LinearLayout head = new LinearLayout(this);
@@ -750,8 +762,8 @@ public final class MainActivity extends Activity {
         TextView liveLabel = eyebrow("LIVE INPUT");
         head.addView(liveLabel, llp(0, WRAP, 1f));
 
-        tvGuard = makeText("Guard turned it down", 11.5f, AMBER_INK, true);
-        tvGuard.setBackground(rounded(0xFFF7E7C5, 999, 1, 0xFFE8D3A5));
+        tvGuard = makeText("Guard turned it down", 11.5f, cAmberInk, true);
+        tvGuard.setBackground(rounded(cGuardBg, 999, 1, cGuardLine));
         tvGuard.setPadding(dp(10), dp(4), dp(10), dp(4));
         tvGuard.setVisibility(View.GONE);
         head.addView(tvGuard, llp(WRAP, WRAP));
@@ -763,9 +775,9 @@ public final class MainActivity extends Activity {
 
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.HORIZONTAL);
-        TextView low = makeText("Low", 11, MUTED, true);
-        TextView good = makeText("Good", 11, MUTED, true);
-        TextView loud = makeText("Loud", 11, MUTED, true);
+        TextView low = makeText("Low", 11, cMuted, true);
+        TextView good = makeText("Good", 11, cMuted, true);
+        TextView loud = makeText("Loud", 11, cMuted, true);
         labels.addView(low, llp(0, WRAP, 1f));
         good.setGravity(Gravity.CENTER);
         labels.addView(good, llp(0, WRAP, 1f));
@@ -773,7 +785,7 @@ public final class MainActivity extends Activity {
         labels.addView(loud, llp(0, WRAP, 1f));
         cardLive.addView(labels, withMargins(llp(MATCH, WRAP), 0, 5, 0, 0));
 
-        tvLiveRoute = makeText("", 12.5f, INK_SOFT, false);
+        tvLiveRoute = makeText("", 12.5f, cInkSoft, false);
         tvLiveRoute.setLineSpacing(0f, 1.25f);
         cardLive.addView(tvLiveRoute, withMargins(llp(MATCH, WRAP), 0, 11, 0, 0));
 
@@ -781,7 +793,7 @@ public final class MainActivity extends Activity {
     }
 
     private void buildControls(LinearLayout root) {
-        LinearLayout card = makeCard(CARD, 22, LINE, 1, 1, 20);
+        LinearLayout card = makeCard(cCard, 22, cLine, 1, 1, 20);
 
         // Loudness
         card.addView(eyebrow("LOUDNESS"), withMargins(llp(WRAP, WRAP), 0, 2, 0, 0));
@@ -798,7 +810,7 @@ public final class MainActivity extends Activity {
         });
         gainRow.addView(btnSofter, llp(dp(84), dp(74)));
 
-        tvGain = makeText(formatGain(gainDb), 29, TEAL_DEEP, true);
+        tvGain = makeText(formatGain(gainDb), 29, cTealDeep, true);
         tvGain.setLetterSpacing(-0.03f);
         tvGain.setGravity(Gravity.CENTER);
         tvGain.setSingleLine(true);
@@ -857,8 +869,8 @@ public final class MainActivity extends Activity {
 
         LinearLayout guardCopy = new LinearLayout(this);
         guardCopy.setOrientation(LinearLayout.VERTICAL);
-        guardCopy.addView(makeText("Howl & loud-sound guard", 15, INK, true));
-        TextView guardSub = makeText("Lowers volume for squeals or very loud sound.", 12.5f, MUTED, false);
+        guardCopy.addView(makeText("Howl & loud-sound guard", 15, cInk, true));
+        TextView guardSub = makeText("Lowers volume for squeals or very loud sound.", 12.5f, cMuted, false);
         guardSub.setLineSpacing(0f, 1.2f);
         guardCopy.addView(guardSub, withMargins(llp(WRAP, WRAP), 0, 3, 0, 0));
         guardRow.addView(guardCopy, llp(0, WRAP, 1f));
@@ -872,7 +884,7 @@ public final class MainActivity extends Activity {
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
                 guardEnabled = isChecked;
                 saveState();
-                pushParamsToEngine();
+                pushParamsToService();
                 if (!isChecked) {
                     tvGuard.setVisibility(View.GONE);
                 }
@@ -885,24 +897,24 @@ public final class MainActivity extends Activity {
     }
 
     private void buildSafety(LinearLayout root) {
-        LinearLayout card = makeCard(AMBER_BG, 20, AMBER_LINE, 1, 0, 16);
+        LinearLayout card = makeCard(cAmberBg, 20, cAmberLine, 1, 0, 16);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.TOP);
 
-        TextView icon = makeText("!", 15, 0xFF62420C, true);
+        TextView icon = makeText("!", 15, cSafetyIconInk, true);
         icon.setGravity(Gravity.CENTER);
-        icon.setBackground(rounded(0xFFF0D7A6, 50, 0, 0));
+        icon.setBackground(rounded(cSafetyIconBg, 50, 0, 0));
         card.addView(icon, llp(dp(30), dp(30)));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView title = makeText("Keep hearing safe", 15, 0xFF4F3609, true);
+        TextView title = makeText("Keep hearing safe", 15, cSafetyTitle, true);
         col.addView(title);
 
         TextView body = makeText(
                 "Start at the lowest clear level. Stop if sound is uncomfortably loud, if earphones squeal, or if there is pain or pressure.\n\n"
                         + "HearNear is not a hearing aid or medical device. Sudden or one-sided hearing loss, ear pain, discharge, dizziness, or ringing needs a doctor.",
-                12.5f, AMBER_INK, false);
+                12.5f, cAmberInk, false);
         body.setLineSpacing(0f, 1.28f);
         col.addView(body, withMargins(llp(MATCH, WRAP), 0, 4, 0, 0));
 
@@ -918,16 +930,16 @@ public final class MainActivity extends Activity {
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
         ll.setGravity(Gravity.CENTER);
-        ll.setBackground(ripple(0xFFF7F9F8, 18, 1, LINE, 0x1F0C6B70));
+        ll.setBackground(ripple(cField, 18, 1, cLine, cRippleTeal));
         ll.setClickable(true);
         ll.setFocusable(true);
         ll.setContentDescription(label);
 
-        TextView sym = makeText(symbol, 28, INK, false);
+        TextView sym = makeText(symbol, 28, cInk, false);
         sym.setGravity(Gravity.CENTER);
         ll.addView(sym, llp(WRAP, WRAP));
 
-        TextView lbl = makeText(label, 10.5f, INK_SOFT, true);
+        TextView lbl = makeText(label, 10.5f, cInkSoft, true);
         lbl.setLetterSpacing(0.08f);
         lbl.setGravity(Gravity.CENTER);
         ll.addView(lbl, withMargins(llp(WRAP, WRAP), 0, 2, 0, 0));
@@ -952,7 +964,7 @@ public final class MainActivity extends Activity {
     }
 
     private TextView eyebrow(String text) {
-        TextView tv = makeText(text, 11, TEAL, true);
+        TextView tv = makeText(text, 11, cTeal, true);
         tv.setLetterSpacing(0.12f);
         return tv;
     }
@@ -969,7 +981,7 @@ public final class MainActivity extends Activity {
 
     private View divider() {
         View v = new View(this);
-        v.setBackgroundColor(LINE);
+        v.setBackgroundColor(cLine);
         return v;
     }
 
@@ -1075,8 +1087,8 @@ public final class MainActivity extends Activity {
 
         LevelMeterView(Context context) {
             super(context);
-            bg.setColor(0xFFDCE6E3);
-            tick.setColor(0x2913272B);
+            bg.setColor(cMeterBg);
+            tick.setColor(cMeterTick);
         }
 
         void setLevelDb(float db) {

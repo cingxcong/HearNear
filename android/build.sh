@@ -20,9 +20,10 @@ ANDROID_JAR="${ANDROID_JAR:-${PREFIX:-/usr}/tmp/android-platform/android.jar}"
 OUT="${OUT:-$ROOT/HearNear.apk}"
 KEYSTORE="${KEYSTORE:-$HERE/hearnear-dev.jks}"
 KS_PASS="${KS_PASS:-hearnear}"
+KS_KEY_PASS="${KS_KEY_PASS:-$KS_PASS}"
 KS_ALIAS="${KS_ALIAS:-hearnear}"
-VERSION_NAME="1.1.0"
-VERSION_CODE="2"
+VERSION_NAME="${VERSION_NAME:-1.2.0}"
+VERSION_CODE="${VERSION_CODE:-3}"
 MIN_SDK="26"
 TARGET_SDK="34"
 
@@ -86,7 +87,7 @@ if [ ! -f "$KEYSTORE" ]; then
     keytool -genkeypair -noprompt \
         -keystore "$KEYSTORE" -storetype PKCS12 \
         -alias "$KS_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
-        -storepass "$KS_PASS" -keypass "$KS_PASS" \
+        -storepass "$KS_PASS" -keypass "$KS_KEY_PASS" \
         -dname "CN=HearNear, OU=Personal, O=HearNear, L=Local, ST=Local, C=IN"
 fi
 
@@ -94,7 +95,7 @@ say "Signing (apksigner)"
 mkdir -p "$(dirname "$OUT")"
 apksigner sign \
     --ks "$KEYSTORE" --ks-key-alias "$KS_ALIAS" \
-    --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+    --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_KEY_PASS" \
     --out "$OUT" "$BUILD/unsigned.apk"
 rm -f "$OUT.idsig"
 

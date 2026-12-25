@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.join(here, '..', 'web');
 const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(webDir, 'styles.css'), 'utf8');
+const swSource = fs.readFileSync(path.join(webDir, 'sw.js'), 'utf8');
 const appSource = fs.readFileSync(path.join(webDir, 'app.js'), 'utf8');
 
 let failures = 0;
@@ -382,6 +384,24 @@ await flush(20);
 check('bluetooth speaker: start is refused', textOf('toggleLabel') === 'Start listening');
 check('bluetooth speaker: message asks for earphones', /wired earphones or Bluetooth earbuds/i.test(textOf('message')), textOf('message'));
 check('bluetooth speaker: no AudioContext created', createdContexts.length === beforeBtSpeakerStart);
+
+// --- Automatic light/dark theme (CSS + meta, no JS toggle needed) ---
+check('theme: web page declares light/dark color scheme',
+  /<meta name="color-scheme" content="light dark">/.test(html));
+check('theme: theme-color has light and dark media variants',
+  /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#f3f5f4">/.test(html)
+  && /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0e1517">/.test(html));
+check('theme: stylesheet follows system preference automatically',
+  /@media \(prefers-color-scheme: dark\)/.test(css) && /color-scheme: light dark;/.test(css));
+check('theme: dark palette overrides key surfaces',
+  /--bg: #0e1517;/.test(css) && /--card: #182326;/.test(css)
+  && /--ink: #e8efee;/.test(css) && /--teal: #5cc9c5;/.test(css));
+check('theme: key components use palette variables instead of fixed light colors',
+  /\.live-card \{[^}]*background: var\(--live-bg\)/.test(css)
+  && /\.message \{[^}]*background: var\(--error-bg\)/.test(css)
+  && /\.safety \{[^}]*background: var\(--amber-bg\)/.test(css)
+  && /\.profile-btn\[aria-pressed="true"\] \{[^}]*var\(--teal-fill\)/.test(css));
+check('theme: service worker cache version bumped for new assets', /hearnear-web-v2/.test(swSource));
 
 console.log(failures ? `FAILED: ${failures} check(s)` : 'ALL WEB APP SMOKE CHECKS PASSED');
 process.exit(failures ? 1 : 0);

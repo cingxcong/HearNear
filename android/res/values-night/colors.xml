@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark palette (keep in sync with web/styles.css) -->
+    <color name="hn_bg">#0E1517</color>
+    <color name="hn_bg_deep">#0A1012</color>
+    <color name="hn_card">#182326</color>
+    <color name="hn_ink">#E8EFEE</color>
+    <color name="hn_ink_soft">#B2C4C4</color>
+    <color name="hn_muted">#96AAAA</color>
+    <color name="hn_line">#2C3B3E</color>
+    <color name="hn_teal">#5CC9C5</color>
+    <color name="hn_teal_deep">#8FE6E2</color>
+    <color name="hn_teal_soft">#143136</color>
+    <color name="hn_teal_fill">#156E72</color>
+    <color name="hn_teal_line">#2C5659</color>
+    <color name="hn_green">#168066</color>
+    <color name="hn_red">#B8433A</color>
+    <color name="hn_amber_bg">#2A2417</color>
+    <color name="hn_amber_line">#574921</color>
+    <color name="hn_amber_ink">#EFD9A9</color>
+    <color name="hn_amber_dot">#E0A83B</color>
+    <color name="hn_field">#1E2B2E</color>
+    <color name="hn_live_bg">#112528</color>
+    <color name="hn_error_bg">#3A211E</color>
+    <color name="hn_error_line">#6E3B35</color>
+    <color name="hn_error_ink">#F5CBC6</color>
+    <color name="hn_guard_bg">#3B321D</color>
+    <color name="hn_guard_line">#6C5B2C</color>
+    <color name="hn_safety_icon_bg">#54431F</color>
+    <color name="hn_safety_icon_ink">#F4D79A</color>
+    <color name="hn_safety_title">#F0D9A7</color>
+    <color name="hn_meter_bg">#293A3D</color>
+    <color name="hn_meter_tick">#40E8EFEE</color>
+    <color name="hn_ripple_teal">#335CC9C5</color>
+</resources>

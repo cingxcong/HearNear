@@ -6,16 +6,22 @@ HearNear is made for an older parent with **mild** hearing difficulty: one large
 
 > **Important:** HearNear is a personal listening aid, **not a hearing aid and not a medical device**. It does not replace a hearing test or an audiologist/ENT evaluation. See [Safety and limits](#safety-and-limits).
 
-**Latest release:** [HearNear 1.1.0](https://github.com/cingxcong/HearNear/releases/latest) · **Repository:** [cingxcong/HearNear](https://github.com/cingxcong/HearNear)
+**Latest release:** [HearNear 1.2.0](https://github.com/cingxcong/HearNear/releases/latest) · **Repository:** [cingxcong/HearNear](https://github.com/cingxcong/HearNear)
 
 ---
 
-## What changed in 1.1.0
+## What changed in 1.2.0
 
-- **Bluetooth earbuds are now supported** alongside wired earphones (A2DP and LE Audio outputs). The phone's built-in microphone is still used, and the phone speaker is still blocked.
-- **Redesigned, minimal interface** in both the native Android app and the web PWA: output status, Start/Stop, live meter, loudness, sound style, guard, and a short safety note — no tips or footer clutter.
-- **Safer routing:** the native app stays silent until Android confirms the output is on earphones (wired or Bluetooth), then opens the audio; it stops if the output disconnects or moves to the speaker.
+- **Background and screen-off listening on Android.** Listening now runs in a foreground service with an ongoing notification and a **Stop listening** action. The screen can turn off or another app can be used while HearNear keeps listening. Tapping Stop in the app or notification, disconnecting the earphones, losing audio focus, or swiping HearNear away from recent apps stops it. (The browser edition still stops when the page is hidden.)
+- **Automatic dark and light theme.** The Android app and the web PWA follow the phone's system light/dark setting with matching, readable palettes. Layout, large controls, and safety copy are unchanged.
+- **Signed release built by GitHub Actions.** The `HearNear.apk` on the [Releases](https://github.com/cingxcong/HearNear/releases/latest) page is built and signed by the repository workflow from the release tag. It uses the same signing key and package as 1.1.0 with versionCode 3, so it installs as an in-place update and settings are kept.
+
+### Kept from 1.1.0
+
+- **Wired and Bluetooth earphones** are supported (A2DP and LE Audio outputs). The phone's built-in microphone is still used, and the phone speaker is still blocked.
+- **Safer routing:** the native app stays silent until Android confirms the output is on earphones, then opens the audio; it stops if the output disconnects or moves to the speaker.
 - **Clear Bluetooth expectation:** Bluetooth output shows "Delay may be noticeable." Wired earphones remain the lowest-delay option.
+- **Minimal interface** in both the native app and web PWA: output status, Start/Stop, live meter, loudness, sound style, guard, and a short safety note.
 
 ---
 
@@ -23,30 +29,40 @@ HearNear is made for an older parent with **mild** hearing difficulty: one large
 
 | Path | What it is |
 | --- | --- |
-| `HearNear.apk` | Installable Android app, version 1.1.0 (Android 8.0+, no third-party libraries, no internet permission) |
-| `web/` | Browser edition / installable PWA (Android, iPhone, computer) |
-| `android/` | Java source, manifest, resources, and `build.sh` for the APK |
-| `docs/RESEARCH.md` | Research notes and citations behind the design |
-| `test/worklet_self_test.mjs` | Node tests for the browser DSP |
-| `test/web_app_smoke_test.mjs` | Node smoke test for the web UI and routing logic |
-| `android/tools/DspSelfTest.java` | JVM tests for the native DSP |
+| [`web/`](web/) | Browser edition / installable PWA (Android, iPhone, computer) |
+| [`android/`](android/) | Java source, manifest, resources, and `build.sh` for the APK |
+| [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) | GitHub Actions workflow that tests, builds, signs, and attaches `HearNear.apk` to a release |
+| [`docs/RESEARCH.md`](docs/RESEARCH.md) | Research notes and citations behind the design |
+| [`test/worklet_self_test.mjs`](test/worklet_self_test.mjs) | Node tests for the browser DSP |
+| [`test/web_app_smoke_test.mjs`](test/web_app_smoke_test.mjs) | Node smoke test for the web UI, theme, and routing logic |
+| [`android/tools/DspSelfTest.java`](android/tools/DspSelfTest.java) | JVM tests for the native DSP |
+
+The installable APK is attached to [GitHub Releases](https://github.com/cingxcong/HearNear/releases/latest) rather than committed as a binary in the source tree.
 
 ---
 
 ## Quick start on Mom's Android phone
 
-1. **Install `HearNear.apk`.** Download it from [Releases](https://github.com/cingxcong/HearNear/releases/latest) or copy it to the phone (USB cable, email, or cloud drive) and tap it.
+1. **Install `HearNear.apk`.** Download it from [Releases](https://github.com/cingxcong/HearNear/releases/latest) or copy it to the phone (USB cable, email, or cloud drive) and tap it. If HearNear 1.1.0 is already installed, this updates it in place and keeps the settings.
 2. If Android asks, allow **"Install unknown apps"** for the app you opened the file with (Files, Chrome, etc.). This is a one-time permission for sideloading.
 3. **Connect earphones:**
    - **Wired** (3.5 mm or USB-C) gives the lowest delay and is the best first choice.
    - **Bluetooth earbuds** (A2DP or LE Audio) work too. Pair them in Android Settings first. Bluetooth adds audio delay, so expect a slight echo or lip-sync lag; the app shows "Delay may be noticeable."
    - A wired headset without a microphone is ideal, but any wired earphones or Bluetooth earbuds work because HearNear always listens through the **phone's own microphone**.
-4. Open **HearNear** and tap **Start listening**. Allow **microphone** access when asked.
+4. Open **HearNear** and tap **Start listening**. Allow **microphone** access when asked. On Android 13 and newer, also allow **notifications** so the background **Stop listening** button stays visible.
 5. The **Output** card shows the connected device. If both wired and Bluetooth are connected, wired is chosen automatically; tap **Change** while stopped to pick another output.
 6. Hold the phone on the table or in hand, **1–2 arm's lengths** from the person speaking, with the phone's mic pointing toward them.
 7. Set the **phone's media volume near half** first (HearNear lowers it automatically for a safe start if it is high). Then tap **Louder** only until speech is comfortable. Start with **Gentle** or **Clear speech**.
 
-**To stop:** tap **Stop listening**, disconnect the earphones, or leave the app. HearNear stops automatically if the connected earbuds are disconnected, another app takes over audio, or the app goes to the background. Phone-speaker output is blocked.
+**To stop:** tap **Stop listening** in the app or in the ongoing notification, disconnect the earphones, or swipe HearNear away from recent apps. HearNear also stops automatically if the connected earbuds are disconnected, another app takes over audio, or the route moves to the phone speaker. Phone-speaker output is blocked.
+
+### Background and screen-off listening
+
+- On Android, HearNear keeps listening while the screen is off or another app is open, using a foreground service with an ongoing notification and a **Stop listening** action. A partial wake lock keeps the audio thread running with the screen off.
+- Leaving the app (Home or switching apps) no longer stops listening. **Swiping HearNear away from recent apps does stop it**, so a stray swipe cannot leave the microphone running unseen.
+- Android 13+ requires notification permission to show the ongoing notification and its Stop button. If notifications are denied, HearNear still warns you in the app; allow notifications for HearNear in Android Settings to keep the background Stop control visible.
+- Aggressive battery savers from some phone makers can still interrupt screen-off audio. If listening stops when the screen turns off, allow HearNear to run without battery restrictions in Android Settings > Apps > HearNear > Battery.
+- The **browser edition still stops when the page goes to the background**, because mobile browsers suspend microphone capture and audio for hidden pages. Background listening is an Android-app feature.
 
 ### What the controls do
 
@@ -70,7 +86,7 @@ HearNear is made for an older parent with **mild** hearing difficulty: one large
 
 ## Quick start for the browser edition
 
-The browser version is a fallback for iPhone/iPad or a quick try-out. It has the same clean layout and controls.
+The browser version is a fallback for iPhone/iPad or a quick try-out. It has the same clean layout, controls, and automatic light/dark theme.
 
 - **Microphone access requires a secure page:** `https://` or `http://localhost`. It will not work from a `file://` path or a plain `http://` address.
 - **Option A (free hosting):** upload the contents of `web/` to any static HTTPS host — GitHub Pages, Cloudflare Pages, Netlify Drop, or your own server. Open the link in Safari/Chrome or "Add to Home Screen".
@@ -83,7 +99,7 @@ The browser version is a fallback for iPhone/iPad or a quick try-out. It has the
   ```
 
 - Open **Devices & audio details** on the page to choose the phone's microphone and, in browsers that support output selection, the wired or Bluetooth output. The page refuses to start when the selected/only labeled output is a speaker and stops if sound moves to a speaker.
-- **Limitations:** browser latency and audio routing vary widely by browser and phone; some browsers ignore the "echo cancellation off" request, and device names may be hidden until the first start. On Android, the native APK is the better choice.
+- **Limitations:** browser latency and audio routing vary widely by browser and phone; some browsers ignore the "echo cancellation off" request, and device names may be hidden until the first start. The page stops when it is hidden, so it cannot listen with the screen off. On Android, the native APK is the better choice.
 
 ---
 
@@ -97,7 +113,7 @@ Please read this with the rest of the family.
 - **Protect against loud sounds.** Start at the lowest loudness that lets her hear clearly. Long or loud listening can permanently damage hearing. The WHO safe-listening reference is roughly 80 dB for 40 hours a week (and only ~4 hours at 90 dB); treat this as an upper safety boundary, not a target. The limiter caps the digital signal near −1 dBFS, but it cannot measure the actual sound pressure at the eardrum — earphone sensitivity and system volume still control real loudness.
 - **Feedback (squeal/echo):** the phone must use its **own built-in mic**, not the earphone or earbud mic, and the earphones should be worn on the ears while the phone is at arm's length. If a squeal starts, tap **Stop listening** or **Softer** immediately and move the phone farther from the earphones. Close-fitting or in-ear earphones can seal in sound and make feedback more likely; loose-fitting earbuds or open wired earphones are often easier.
 - **Never use on the phone speaker** as an amplifier while holding the phone near the earphones or ears. The native app refuses to start without a wired or Bluetooth earphone output and blocks the phone speaker; the browser version blocks/rejects speaker-looking outputs where it can detect them.
-- **Supervision:** set it up with Mom, show her the Stop button first, and ask her to keep listening sessions short at first (15–20 minutes) and at a comfortable level.
+- **Supervision:** set it up with Mom, show her the Stop button (in the app and in the notification) first, and ask her to keep listening sessions short at first (15–20 minutes) and at a comfortable level.
 - **One conversation at a time.** HearNear is mono, treats both ears identically, and has no directional microphones, so it helps most in quiet one-to-one or small-group conversations with the phone close to the speaker. It struggles in restaurants, parties, and noisy streets — a limitation shared with basic amplifiers.
 - **Bluetooth is a trade-off.** It frees Mom from a cable but adds variable delay and depends on earbud/phone routing. If Bluetooth feels laggy or echoey, switch to wired earphones or see an audiologist.
 
@@ -129,9 +145,10 @@ Phone built-in mic (low-latency source)
   - Keeps verifying the route periodically while running and stops if the earbuds are disconnected or the route becomes unsafe.
   - Tries to force the built-in mic (`setPreferredDevice`), then checks the actual routed input. Aborts if the active microphone is an earphone/headset/Bluetooth mic or if the output route is unsafe.
   - If both wired and Bluetooth outputs are connected, wired is preferred automatically. A **Change** button appears while stopped so another available output can be selected (the choice is remembered).
-  - Holds audio focus, stops on focus loss, pauses/stops when the app is left, and keeps the screen on only while listening.
+  - **Background listening:** a foreground service (`microphone` + `mediaPlayback` types) owns the audio engine, holds audio focus, and shows an ongoing notification with **Stop listening**. It holds a partial wake lock only while listening and stops on focus loss, device loss, unsafe routing, a Stop tap, or removal of the app from recent apps. Leaving the app or turning the screen off keeps listening.
   - If the media volume is above ~65% at start, it is lowered to ~50% for startup and restored at stop unless Mom changed it herself.
-- **Web edition:** same EQ and gain steps, with a single-band WDRC + guard + soft limiter inside an `AudioWorkletNode`. Output selection uses `AudioContext.setSinkId` where the browser supports it; without it, sound follows the phone's own audio route. The page blocks/rejects speaker-looking outputs it can identify, accepts wired and Bluetooth earphones, and prefers the built-in microphone. If a selected output cannot be applied, start is refused rather than silently falling back.
+- **Theme:** Android supplies light and dark palettes (`res/values/` and `res/values-night/`) and the activity rebuilds against the system setting; the status/navigation bars, cards, switches, dialogs, and icons follow the system light/dark theme automatically.
+- **Web edition:** same EQ and gain steps, with a single-band WDRC + guard + soft limiter inside an `AudioWorkletNode`. Output selection uses `AudioContext.setSinkId` where the browser supports it; without it, sound follows the phone's own audio route. The page blocks/rejects speaker-looking outputs it can identify, accepts wired and Bluetooth earphones, and prefers the built-in microphone. If a selected output cannot be applied, start is refused rather than silently falling back. Its stylesheet follows `prefers-color-scheme` automatically.
 
 ### Sound-style settings
 
@@ -162,13 +179,14 @@ The full write-up with citations is in [`docs/RESEARCH.md`](docs/RESEARCH.md). K
 - **No internet permission** in the Android app. It cannot upload audio or anything else.
 - No analytics, no accounts, no ads, no third-party libraries.
 - Settings (sound style, loudness, guard on/off, preferred output) are stored only on the device.
-- The web edition processes audio in the browser; it makes no network requests once loaded (the service worker caches the shell for offline use).
+- Foreground-service permissions (microphone/media playback, notifications, wake lock) are used only to keep local listening running with the screen off and to show the Stop control. No audio is recorded or saved.
+- The web edition processes audio in the browser; it makes no network requests once loaded (the service worker caches the shell for offline use). Theme selection uses the browser's `prefers-color-scheme` media query, not network access.
 
 ---
 
 ## Build and test it yourself
 
-### Android APK
+### Android APK (local)
 
 Requirements: JDK 17+ (the build uses `-source 8 -target 8`), `aapt2`, `d8`, `apksigner`, `zip`, `keytool`, and an `android.jar` from an Android SDK platform (API 26 or newer; tested target SDK 34, built against API 35). In Termux:
 
@@ -179,7 +197,19 @@ ANDROID_JAR=/path/to/android.jar ./android/build.sh
 # optional: OUT=/somewhere/HearNear.apk to choose the output path
 ```
 
-The full build without Gradle (resource compile → link → `javac` → `d8` → add `classes.dex` → sign → verify) takes only a few seconds on a phone. The first run creates `android/hearnear-dev.jks`; it is kept out of git, so sign future updates with the same local key so Android accepts them as upgrades.
+The full build without Gradle (resource compile → link → `javac` → `d8` → add `classes.dex` → sign → verify) takes only a few seconds on a phone. The build sets `versionName 1.2.0` and `versionCode 3` by default; override with `VERSION_NAME`/`VERSION_CODE` if needed. The first local run creates `android/hearnear-dev.jks`; it is kept out of git, so sign future updates with the same key so Android accepts them as upgrades.
+
+### Android APK via GitHub Actions
+
+Pushing a `v*` tag triggers [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml): it runs the web and native tests, decodes the signing keystore from repository secrets, builds and verifies the signed APK with `android/build.sh`, uploads the APK as a workflow artifact, and creates or updates the GitHub Release for that tag with `HearNear.apk` attached. Manual runs (`workflow_dispatch`) build and upload the artifact without publishing a release.
+
+Required repository secrets (Settings → Secrets and variables → Actions):
+
+- `HEARNEAR_KEYSTORE_BASE64` — base64 of the update-compatible `hearnear-dev.jks`
+- `HEARNEAR_KEYSTORE_PASSWORD` — keystore/key password (`hearnear` for the current dev key)
+- `HEARNEAR_KEY_ALIAS` — key alias (`hearnear` for the current dev key)
+
+The keystore itself is never committed. For release `v1.2.0`, push the tag after committing the version bump; the workflow publishes the release and its asset.
 
 ### Native DSP self-test (desktop/server JVM)
 
@@ -201,7 +231,7 @@ node test/worklet_self_test.mjs    # embedded AudioWorklet DSP
 node test/web_app_smoke_test.mjs   # fake DOM + fake Web Audio flow
 ```
 
-`worklet_self_test.mjs` runs the embedded AudioWorklet DSP source from `web/app.js` against synthetic signals: unity at low level, ceiling across a parameter sweep, guard trigger, ducking, and release. `web_app_smoke_test.mjs` boots `app.js` in a small fake DOM/Web Audio environment and verifies built-in mic switching, loudness/profile behaviour, the guard pill, stop cleanup, speaker-only refusal, speaker picker rejection, Bluetooth earbud acceptance with a delay notice, Bluetooth sink selection, disconnect stopping, and Bluetooth speaker blocking. Neither replaces a real phone/browser trial.
+`worklet_self_test.mjs` runs the embedded AudioWorklet DSP source from `web/app.js` against synthetic signals: unity at low level, ceiling across a parameter sweep, guard trigger, ducking, and release. `web_app_smoke_test.mjs` boots `app.js` in a small fake DOM/Web Audio environment and verifies built-in mic switching, loudness/profile behaviour, the guard pill, stop cleanup, speaker-only refusal, speaker picker rejection, Bluetooth earbud acceptance with a delay notice, Bluetooth sink selection, disconnect stopping, Bluetooth speaker blocking, and automatic light/dark theme declarations/palette usage. Neither replaces a real phone/browser trial.
 
 ---
 
@@ -209,45 +239,54 @@ node test/web_app_smoke_test.mjs   # fake DOM + fake Web Audio flow
 
 ```
 HearNear/
-├── HearNear.apk
 ├── README.md
-├── docs/RESEARCH.md
+├── docs/
+│   └── RESEARCH.md
 ├── web/
 │   ├── index.html
-│   ├── styles.css
+│   ├── styles.css              (light/dark system theme)
 │   ├── app.js
 │   ├── manifest.webmanifest
 │   ├── sw.js
 │   └── icons/
 ├── android/
-│   ├── AndroidManifest.xml
+│   ├── AndroidManifest.xml     (microphone + foreground-service + notification permissions)
 │   ├── build.sh
 │   ├── res/
+│   │   ├── values/             (light palette, theme)
+│   │   ├── values-night/       (dark palette, theme)
+│   │   ├── drawable/           (launcher mark, notification/stop icons)
+│   │   └── mipmap-anydpi-v26/
 │   ├── src/org/antigem/hearnear/
-│   │   ├── MainActivity.java        (UI, permissions, lifecycle, audio focus)
+│   │   ├── MainActivity.java        (UI, permissions, service binding)
+│   │   ├── ListeningService.java    (foreground service, audio focus, notification)
 │   │   ├── AudioEngine.java         (low-latency mic → DSP → wired/Bluetooth output)
 │   │   ├── AudioRoute.java          (wired/Bluetooth output and built-in mic selection)
 │   │   ├── DspProcessor.java        (pure-Java DSP chain)
 │   │   └── HearingProfile.java      (sound styles)
 │   └── tools/DspSelfTest.java
+├── .github/
+│   ├── workflows/android-release.yml
+│   └── release-notes/v1.2.0.md
 ├── tools/make_icons.py
 └── test/
     ├── worklet_self_test.mjs
     └── web_app_smoke_test.mjs
 ```
 
-The APK signing key (`android/hearnear-dev.jks`) is created on first build and excluded from git. Keep your own copy safe.
+The APK signing key (`android/hearnear-dev.jks`) is created on first build and excluded from git; CI uses the same key from GitHub Actions secrets. Keep your own copy safe.
 
 ---
 
 ## Known limitations
 
-- Built and signed in a Linux/Termux environment without a physical Android device, so **on-device audio routing and real-world latency have not been measured in this repository**. The DSP algorithms, routing logic, and APK build are tested; please do a short supervised trial on Mom's actual phone and earphones before daily use.
+- Built and tested in a Linux/Termux environment without a physical Android device, so **on-device audio routing, real-world latency, background/screen-off behavior, notification controls, and dark-theme rendering have not been measured in this repository**. The DSP algorithms, routing logic, service lifecycle code, theme resources, and APK build are tested; please do a short supervised trial on Mom's actual phone and earphones before daily use.
+- **Background listening depends on Android and the phone maker.** The foreground service keeps the microphone/audio path running with the screen off on standard Android, but aggressive OEM battery savers can still stop it; allow HearNear to run without battery restrictions if needed. Android 13+ also needs notification permission for the ongoing Stop button to be visible. If the app is swiped away from recent apps or the phone kills the process, listening stops rather than restarting silently.
 - **Bluetooth routing and delay are device-dependent.** A2DP/LE Audio support, codec choice, and vendor audio policy vary across phones and earbuds. HearNear verifies the routed output where Android reports it and refuses unsafe routes, but it cannot measure true latency or fix vendor firmware. Classic hands-free/SCO output is not offered as a selectable option.
 - English-only interface; single user; mono output (same signal to both ears); no audiogram import, no directional/noise-reduction beamforming, no tinnitus features.
 - Cannot detect or prevent every feedback loop or every loud sound; the guard reacts to sustained loud microphone input, not to the actual output level at the ear.
 - Android's audio stack may add device-specific latency or ignore preferred-device hints on some phones. HearNear aborts when the active route is confirmed unsafe, but some vendor routes may remain unconfirmable.
-- The web edition depends on browser support for microphone access, `AudioWorklet`, and output/device selection; behavior differs across Safari, Chrome, and embedded webviews.
+- The web edition depends on browser support for microphone access, `AudioWorklet`, and output/device selection; behavior differs across Safari, Chrome, and embedded webviews. Mobile browsers stop microphone capture when the page is hidden, so the web edition cannot listen with the screen off.
 
 ---
 
